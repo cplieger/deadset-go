@@ -150,3 +150,29 @@ func TestReflectTypeAssertOfATypeParameterTakenAsAValueRetainsAsAWalkThatCannotF
 		t.Errorf("EncodingReflectionDetector(reflect-type-assert-value-type-parameter.txtar) retained %v, want no idle.Unused: idle is never handed to reflection", got)
 	}
 }
+
+// The programs of the corpus fixtures on a generic assertion helper: an assertion
+// to a type parameter, through reflect.TypeAssert[T] or v.Interface().(T), or to an
+// interface built from one, asserts what each instantiation makes, so the method
+// the instantiation reaches is retained and a method never handed to reflection
+// is not.
+func TestAGenericAssertionHelperRetainsWhatItsInstantiationReaches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ archive, module, reached string }{
+		{"reflect-type-assert-helper.txtar", "tahelper", "seq.Range"},
+		{"reflect-interface-assert-helper.txtar", "iahelper", "seq.Range"},
+		{"reflect-interface-of-a-type-parameter.txtar", "gihelper", "cell.Get"},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			t.Parallel()
+			got := retainedRefs(t, analysisOf(t, tc.archive, Options{}), vocab.EncodingReflection)
+			prefix := "go://example.com/" + tc.module + "#"
+			if !slices.Contains(got, prefix+tc.reached) {
+				t.Errorf("EncodingReflectionDetector(%s) retained %v, want %s among them", tc.archive, got, tc.reached)
+			}
+			if slices.Contains(got, prefix+"counter.Reset") {
+				t.Errorf("EncodingReflectionDetector(%s) retained %v, want no counter.Reset: counter is never handed to reflection", tc.archive, got)
+			}
+		})
+	}
+}

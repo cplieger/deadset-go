@@ -1,0 +1,53 @@
+The program of the corpus fixture
+encoding-reflection-interface-assertion-to-an-interface-of-a-type-parameter: a generic
+helper asserts getter[V] through v.Interface(), and its instantiation reaches
+cell.Get; counter.Reset stays unretained.
+
+-- go.mod --
+module example.com/gihelper
+
+go 1.27.1
+-- main.go --
+// Command target reads a field's value through a generic assertion helper.
+package main
+
+import "reflect"
+
+// getter is the interface the helper builds from its type parameter.
+type getter[V any] interface{ Get() V }
+
+// cell is the field's type.
+type cell struct{ n int }
+
+// Get is called only through the interface the helper's instantiation asserts.
+func (c cell) Get() int { return c.n }
+
+// holder holds the field the helper reads.
+type holder struct{ C cell }
+
+// counter is a type the program never hands to reflection.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+// get asserts getter[V] on what v holds and calls its method.
+func get[V any](v reflect.Value) (V, bool) {
+	g, ok := v.Interface().(getter[V])
+	if !ok {
+		var zero V
+		return zero, false
+	}
+	return g.Get(), true
+}
+
+func main() {
+	fv := reflect.ValueOf(holder{C: cell{n: 3}}).Field(0)
+	if n, ok := get[int](fv); ok {
+		println(n)
+	}
+	println(counter{n: 1}.count())
+}
