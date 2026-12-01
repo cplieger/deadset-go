@@ -79,6 +79,10 @@ type pass struct {
 
 	swept []liveness.Component
 
+	// configurations is every configuration of the run, and unlisted each one whose
+	// load leaves a command unread ([load.Result.Unlisted]).
+	configurations, unlisted inventory.ConfigSet
+
 	// withdrawnMarks marks the pass over the sweep with every mark withdrawn
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
@@ -108,8 +112,12 @@ func classesOf(in *Input) (*pass, error) {
 	a.holdInventory(in.Merged)
 	a.holdSweep(in.Sweep)
 	var held packageFacts
-	if err := each(in.Per, func(_ int, one *Configured) error {
+	if err := each(in.Per, func(config int, one *Configured) error {
 		a.readPackages(one, &held)
+		a.configurations = a.configurations.With(config)
+		if one.Result != nil && len(one.Result.Unlisted) > 0 {
+			a.unlisted = a.unlisted.With(config)
+		}
 		return nil
 	}); err != nil {
 		return nil, err

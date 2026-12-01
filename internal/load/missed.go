@@ -557,6 +557,7 @@ func (l *loader) metadata(spec *loadSpec, patterns []string) (bool, error) {
 	case err != nil:
 		return false, nil
 	}
+	dropTestLinkRefusals(pkgs)
 	if err := dropUnbuiltErrors(l.top.root, pkgs, l.c); err != nil {
 		return false, nil
 	}

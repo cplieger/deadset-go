@@ -22,8 +22,8 @@ func newReadFiles() readFiles {
 }
 
 // compiledFiles is the read set and the counted set of one configuration. The
-// read set is every Go file a package of the graphs of r's loads and of loaded
-// compiles. The counted set is every Go file of a package whose references a
+// read set is every Go file a package of the graphs of r's loads, of loaded and of
+// the commands r leaves unread ([Result.Unlisted]) compiles. The counted set is every Go file of a package whose references a
 // stage counts ([Result.counting]). A package's GoFiles holds the go command's
 // GoFiles and CgoFiles, and a test variant's its TestGoFiles or XTestGoFiles too,
 // so these are the four lists the go command compiles. Each directory's identity
@@ -32,7 +32,7 @@ func compiledFiles(r *Result, loaded []*packages.Package) (read, counted readFil
 	read, counted = newReadFiles(), newReadFiles()
 	ids := make(dirIDs)
 	counting := r.counting()
-	packages.Visit(slices.Concat(counting, loaded), nil, func(p *packages.Package) {
+	packages.Visit(slices.Concat(counting, loaded, r.unlisted), nil, func(p *packages.Package) {
 		for _, file := range p.GoFiles {
 			if id := ids.of(file); id != nil {
 				read.addCompiled(*id, file)
@@ -143,12 +143,13 @@ func unreadDirs(read readFiles, candidates []fileCandidate) map[dirID]bool {
 // [LeftOutLoaded] entry's packages compiled, by the entry's import path and
 // directory, the [fileCandidate] directories, the target's packages with a file,
 // which such a directory may import, and the configuration's own read set and
-// counted set ([compiledFiles]).
+// counted set ([compiledFiles]), and the commands it leaves unread.
 type settlement struct {
 	compiled, counted readFiles
 	files             map[PackageID][]string
 	left              []LeftOutPackage
 	candidates        []fileCandidate
+	commands          []unlistedCommand
 	targets           []PackageID
 }
 
@@ -157,7 +158,8 @@ type settlement struct {
 // counts: every entry of s.left but a loaded package's that is in such a
 // directory or whose files counted holds all of ([settlement.counts]), and one
 // [LeftOutUnloadable] entry for each such directory among its candidates, whose
-// packages may import every package of the target.
+// packages may import every package of the target, and one [LeftOutUnlisted]
+// entry for each unread command with a file counted does not hold.
 func (s *settlement) leftOut(unread map[dirID]bool, counted readFiles) []LeftOutPackage {
 	left := make([]LeftOutPackage, 0, len(s.left))
 	for i := range s.left {
@@ -176,6 +178,11 @@ func (s *settlement) leftOut(unread map[dirID]bool, counted readFiles) []LeftOut
 		if unread[c.id] && !added[c.id] {
 			added[c.id] = true
 			left = append(left, LeftOutPackage{Dir: c.dir, Module: c.module, Reason: LeftOutUnloadable, Imports: slices.Clone(s.targets), Reaches: slices.Clone(s.targets)})
+		}
+	}
+	for i := range s.commands {
+		if entry, uncounted := s.commands[i].leftOut(counted, s.targets); uncounted {
+			left = append(left, entry)
 		}
 	}
 	sortLeftOut(left)

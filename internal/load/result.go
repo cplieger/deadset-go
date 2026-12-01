@@ -63,6 +63,13 @@ type Result struct {
 	Hidden   []string
 	Obscured []string
 
+	// Unlisted holds the directory of each command a loaded module holds that the
+	// configuration's toolchain refuses to link without cgo, which the load does not
+	// read, in path order ([matrix.1]), and unlisted each such command and its test
+	// variants, whose files the run's read set holds ([compiledFiles]).
+	Unlisted []string
+	unlisted []*packages.Package
+
 	// LeftOut holds every package a load compiled that no stage reads and that
 	// reaches a package of the target or is a unit's package importing another
 	// module's, and each directory a build may compile whose packages did not load,

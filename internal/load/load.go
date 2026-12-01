@@ -52,6 +52,11 @@ const (
 	mainPackageName  = "main"
 )
 
+// externalLinkRefusal ends the error the toolchain reports on a main package of a
+// platform whose binaries only an external linker makes, which needs cgo, when cgo
+// is disabled (cmd/go internal/load LinkerDeps).
+const externalLinkRefusal = "requires external (cgo) linking, but cgo is not enabled"
+
 var (
 	// errConfiguration reports a configuration missing its identifier, its
 	// operating system or its architecture.
@@ -155,9 +160,13 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 		return Result{}, err
 	}
 	r.Hidden, r.Obscured = top.obscured(&r)
+	r.Unlisted, r.unlisted = unlistedDirs(l.unlisted), l.unlisted
 	left, files := r.leftOutPackages(l.loaded, l.unloaded)
 	compiled, counted := compiledFiles(&r, l.loaded)
-	r.settlement = settlement{left: left, files: files, candidates: l.candidates, targets: r.targetIDs(), compiled: compiled, counted: counted}
+	r.settlement = settlement{
+		left: left, files: files, candidates: l.candidates, commands: unlistedCommandsOf(top.root, l.unlisted),
+		targets: r.targetIDs(), compiled: compiled, counted: counted,
+	}
 	r.markUnanalysedConsumers(len(top.Unread) > 0 || len(r.Hidden) > 0)
 	return r, nil
 }
@@ -178,6 +187,11 @@ type loader struct {
 	loaded     []*packages.Package
 	unloaded   []LeftOutPackage
 	candidates []fileCandidate
+
+	// unlisted holds each command, and each of its test variants, of a unit,
+	// consumer or reader that loaded, that the configuration's toolchain refused to
+	// link ([Result.Unlisted]).
+	unlisted []*packages.Package
 }
 
 // toolchain is what every toolchain one load starts runs with besides the
@@ -189,14 +203,16 @@ type toolchain struct {
 	overlay   string
 }
 
-// goflags is the GOFLAGS every go command of the load runs under: the default of
-// a flag every build command has, which no go env file can then replace (cmd/go
-// internal/cfg Getenv reads an empty GOFLAGS from it), and the overlay. GOFLAGS
-// reaches every go command go/packages starts, the release-tags query too, which
-// takes no build flags; one without the flag ignores it (cmd/go internal/base
-// SetFromGOFLAGS). A path holding a space is quoted, as GOFLAGS splits words.
+// goflags is the GOFLAGS every go command of the load runs under: the defaults of
+// flags every build command has, which no go env file can then replace (cmd/go
+// internal/cfg Getenv reads an empty GOFLAGS from it), and the overlay. The build
+// mode is exe because a load links nothing and the default mode refuses ios/amd64
+// with cgo disabled ([matrix.1]). GOFLAGS reaches every go command go/packages
+// starts, the release-tags query too, which takes no build flags; one without the
+// flag ignores it (cmd/go internal/base SetFromGOFLAGS). A path holding a space is
+// quoted, as GOFLAGS splits words.
 func (tc toolchain) goflags() (string, error) {
-	flags := "GOFLAGS=-modcacherw=false"
+	flags := "GOFLAGS=-modcacherw=false -buildmode=exe"
 	switch {
 	case tc.overlay == "":
 		return flags, nil
@@ -301,13 +317,14 @@ func specOf(m *discoveredModule) *loadSpec {
 // name, empty for a unit of the target, and any other failure as the load met it.
 func (l *loader) module(spec *loadSpec, name string) ([]*packages.Package, error) {
 	spec.top, spec.toolchain = l.top, l.toolchain
-	pkgs, diagnostics, err := loadPackages(l.ctx, l.trees, l.c, spec)
+	pkgs, unlisted, diagnostics, err := loadPackages(l.ctx, l.trees, l.c, spec)
 	if err != nil {
 		return nil, err
 	}
 	if len(diagnostics) > 0 {
 		return nil, &Error{Configuration: l.c.ID, Module: name, Diagnostics: diagnostics}
 	}
+	l.unlisted = append(l.unlisted, unlisted...)
 	return withoutTestBinaries(pkgs), nil
 }
 
@@ -498,47 +515,111 @@ func droppable(err error) bool {
 
 // loadPackages resolves and type-checks every package of the module rooted at
 // spec's directory, in no directory [leavesOut] names, or the packages its patterns
-// name there, under configuration c.
+// name there, under configuration c, and returns each command and test variant it
+// leaves unread because c's toolchain refuses to link the command
+// ([withoutUnlistedCommands]).
 // A load that reports errors returns them as diagnostics and no packages, each
 // position the toolchain wrote relative to the directory rewritten below the prefix.
-func loadPackages(ctx context.Context, trees *syntaxCache, c *Configuration, spec *loadSpec) ([]*packages.Package, []Diagnostic, error) {
+func loadPackages(ctx context.Context, trees *syntaxCache, c *Configuration, spec *loadSpec) (pkgs, unlisted []*packages.Package, diagnostics []Diagnostic, err error) {
 	patterns, byDir, err := listPatterns(ctx, spec)
 	if err != nil || len(patterns) == 0 {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cfg, err := listConfig(ctx, c, spec)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	pkgs, err := trees.list(cfg, patterns)
+	pkgs, err = trees.list(cfg, patterns)
 	if err != nil {
-		return nil, nil, listFailure(spec, &listError{err: err})
+		return nil, nil, nil, listFailure(spec, &listError{err: err})
 	}
 	pkgs = listedOf(pkgs, spec, byDir)
+	dropTestLinkRefusals(pkgs)
+	pkgs, unlisted = withoutUnlistedCommands(pkgs)
 	if err := dropUnbuiltErrors(spec.top.root, pkgs, c); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	pkgs = dropUnreadErrors(pkgs, spec)
-	if diagnostics := collect(pkgs, spec.top.root, spec.dir); len(diagnostics) > 0 {
+	if diagnostics = collect(pkgs, spec.top.root, spec.dir); len(diagnostics) > 0 {
 		if refused := spec.top.hiddenCause(spec, "", pkgs); refused != nil {
-			return nil, nil, refused
+			return nil, nil, nil, refused
 		}
 		if refused := setupFailures(diagnostics, expectedModules(spec.file, pkgs)); refused != nil {
-			return nil, nil, refused
+			return nil, nil, nil, refused
 		}
-		return nil, diagnostics, nil
+		return nil, nil, diagnostics, nil
 	}
 	if err := typeCheck(ctx, trees, spec.dir+"\x00"+strings.Join(spec.modules, "\x00"), pkgs, c.Arch, spec.modules); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if diagnostics := collect(pkgs, spec.top.root, spec.dir); len(diagnostics) > 0 {
+	if diagnostics = collect(pkgs, spec.top.root, spec.dir); len(diagnostics) > 0 {
 		if refused := spec.top.hiddenCause(spec, "", pkgs); refused != nil {
-			return nil, nil, refused
+			return nil, nil, nil, refused
 		}
-		return nil, diagnostics, nil
+		return nil, nil, diagnostics, nil
 	}
-	return pkgs, nil, nil
+	return pkgs, unlisted, nil, nil
 }
+
+// dropTestLinkRefusals clears, from every test binary the listing synthesized, the
+// toolchain's refusal to link it without cgo ([externalLinkRefusal]). The toolchain
+// still lists the binary's imports (cmd/go internal/load TestPackagesAndErrors), and
+// a load links nothing and reads no test binary ([withoutTestBinaries]).
+func dropTestLinkRefusals(pkgs []*packages.Package) {
+	binaries := make(map[string]bool)
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if p.ForTest != "" {
+			binaries[p.ForTest+testBinarySuffix] = true
+		}
+	})
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if p.Name == mainPackageName && binaries[p.PkgPath] {
+			p.Errors = slices.DeleteFunc(p.Errors, linkRefusal)
+		}
+	})
+}
+
+// withoutUnlistedCommands splits from pkgs each command whose one error is the
+// toolchain's refusal to link it without cgo, with its test variants and its test
+// binary: the packages it keeps, and those it drops but the test binary. Once it
+// refuses, the toolchain lists neither the command's imports nor its module, nor
+// its test variants' module (cmd/go internal/load Package.load), so nothing can
+// type-check them, and the configuration reads none of them ([matrix.1]).
+func withoutUnlistedCommands(pkgs []*packages.Package) (kept, unlisted []*packages.Package) {
+	refused := make(map[string]bool)
+	for _, p := range pkgs {
+		if p.Name == mainPackageName && p.ForTest == "" && len(p.Errors) > 0 && !slices.ContainsFunc(p.Errors, func(e packages.Error) bool { return !linkRefusal(e) }) {
+			refused[p.PkgPath] = true
+		}
+	}
+	if len(refused) == 0 {
+		return pkgs, nil
+	}
+	kept = slices.DeleteFunc(pkgs, func(p *packages.Package) bool {
+		dropped := refused[p.PkgPath] || refused[p.ForTest]
+		if dropped {
+			unlisted = append(unlisted, p)
+		}
+		return dropped || refused[strings.TrimSuffix(p.PkgPath, testBinarySuffix)]
+	})
+	return kept, unlisted
+}
+
+// unlistedDirs is the directory of each command of unlisted, in path order, once.
+func unlistedDirs(unlisted []*packages.Package) []string {
+	var dirs []string
+	for _, p := range unlisted {
+		if p.ForTest == "" && !scope.Listed(dirs, p.Dir) {
+			dirs = append(dirs, p.Dir)
+		}
+	}
+	slices.SortFunc(dirs, scope.Order)
+	return dirs
+}
+
+// linkRefusal reports whether e is the toolchain's refusal to link a binary
+// without cgo.
+func linkRefusal(e packages.Error) bool { return strings.HasSuffix(e.Msg, externalLinkRefusal) }
 
 // listFailure is the failure of a load of spec whose listing failed with listed:
 // the setup failure of an entry the run hid that it needs, or of a configuration

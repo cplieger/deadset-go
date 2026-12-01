@@ -79,6 +79,12 @@ const (
 	// the go command could not list, whose build may resolve a unit under any path
 	// ([consumptionRule]).
 	LeftOutUnanswered
+
+	// LeftOutUnlisted is a command the configuration's toolchain refuses to link
+	// ([Result.Unlisted]) with a file no build whose references the run counts
+	// compiles, which may use any export of each package of the target that such a
+	// file imports.
+	LeftOutUnlisted
 )
 
 // leftOutPackages is every [LeftOutPackage] of the graphs r's loads and loaded

@@ -41,19 +41,19 @@ func lower(c, other vocab.Class) vocab.Class {
 }
 
 // classOf is the reachability class of one declaration under this run: possible
-// beside code the analysis does not see, in an importable package of an
-// application no build links in a run declaring no consumer, for an importable
-// export of a module a dropped module requires, and for an export a left-out
-// package may name ([pass.leftOutReaches]). Otherwise it is certain for an
-// application subject, an unexported, test-file or non-importable declaration, a
-// type parameter and a [pass.hiddenMember]; a library's other export is certain,
-// probable or possible as every, some or no declared consumer loaded.
+// beside code the analysis does not see, where only configurations leaving a
+// command unread declare it, in an importable package of an application no build
+// links in a run declaring no consumer, for an importable export of a module a
+// dropped module requires, and for an export a left-out package may name. Otherwise
+// it is certain for an application subject, an unexported, test-file or
+// non-importable declaration, a type parameter and a [pass.hiddenMember]; a
+// library's other export is certain, probable or possible as consumers loaded.
 func (in *pass) classOf(id inventory.SymbolID) vocab.Class {
 	symbol := in.symbol(id)
 	switch {
 	case symbol == nil:
 		return vocab.Certain
-	case in.obscured[path.Dir(symbol.File)]:
+	case in.unreadBeside(symbol):
 		return vocab.Possible
 	case in.unlinkedApplicationPackage(symbol):
 		return vocab.Possible
@@ -80,6 +80,24 @@ func (in *pass) classOf(id inventory.SymbolID) vocab.Class {
 	default:
 		return vocab.Possible
 	}
+}
+
+// unreadBeside reports whether code the analysis does not read may name one
+// symbol: code in its directory it does not see, or a command every configuration
+// declaring it leaves unread.
+func (in *pass) unreadBeside(symbol *inventory.Symbol) bool {
+	return in.obscured[path.Dir(symbol.File)] || in.unlistedOnly(symbol)
+}
+
+// unlistedOnly reports whether every configuration declaring one symbol leaves a
+// command unread ([load.Result.Unlisted]): such a command may name it, and no load
+// that declares it reads what the command names ([matrix.1]).
+func (in *pass) unlistedOnly(symbol *inventory.Symbol) bool {
+	declaring := symbol.Configs
+	if declaring == 0 {
+		declaring = in.configurations
+	}
+	return in.unlisted != 0 && declaring&^in.unlisted == 0
 }
 
 // leftOutReaches reports whether a package the run leaves out may name one
