@@ -55,8 +55,8 @@ type narrowing struct {
 // ([readFixed]), and a root a driver finds by its exported name ([driverNamed]). A
 // declared cross-language edge is a reference from outside, and its narrowing
 // finding becomes the edge's pending evaluation. A configured root is a reference
-// from outside too ([configuredRoot]), so the types its exported fields, members and
-// signature name are exposed through it.
+// from outside too ([configuredRoot]), and so is every declaration its values reach
+// ([pass.readRootReach]).
 func newNarrowing(in *pass) *narrowing {
 	n := &narrowing{
 		in:           in,
@@ -88,7 +88,9 @@ func newNarrowing(in *pass) *narrowing {
 			n.reach[root.ID] = scopeOutside
 		}
 	}
-	n.widenRootedMethods()
+	for id := range in.rootReached {
+		n.reach[id] = scopeOutside
+	}
 	n.exposed = exposureOf(in.carriers, n.reach)
 	for id := range in.satisfying {
 		n.unnarrowable[id] = true
@@ -109,51 +111,6 @@ func driverNamed(kind roots.RootKind) bool {
 // reference of the run shows, so it reaches outside the module.
 func configuredRoot(kind roots.RootKind) bool {
 	return kind == roots.RootConfigured || kind == roots.RootPattern
-}
-
-// widenRootedMethods widens to outside the module every exported method of a type a
-// configured root reaches, or that an embedded field promotes to such a type: the
-// rooted type itself, and each type the root's values reach through exported fields,
-// promoted fields, signatures and the methods widened before it, solved to a
-// fixpoint. The code that holds those values can call
-// the methods whether or not a reference of the run shows the call, so the types
-// their signatures name are exposed through them as well. Only a configured root's
-// reach counts here: the run's references show every call the loaded code makes.
-func (n *narrowing) widenRootedMethods() {
-	reach := make(map[inventory.SymbolID]narrowScope)
-	for i := range n.in.Merged.Roots {
-		if root := &n.in.Merged.Roots[i]; configuredRoot(root.Kind) {
-			reach[root.ID] = scopeOutside
-		}
-	}
-	if len(reach) == 0 {
-		return
-	}
-	methods := n.exportedMethods()
-	for widened := true; widened; {
-		widened = false
-		exposed := exposureOf(n.in.carriers, reach)
-		reached := func(id inventory.SymbolID) bool {
-			return reach[id] >= scopeOutside || exposed[id] >= scopeOutside
-		}
-		for _, method := range methods {
-			if reach[method.ID] < scopeOutside &&
-				(slices.ContainsFunc(method.Parents, reached) || slices.ContainsFunc(n.in.promoted[method.ID], reached)) {
-				reach[method.ID], n.reach[method.ID], widened = scopeOutside, scopeOutside, true
-			}
-		}
-	}
-}
-
-// exportedMethods lists every exported method of the target, in inventory order.
-func (n *narrowing) exportedMethods() []*inventory.Symbol {
-	var methods []*inventory.Symbol
-	for i := range n.in.Merged.Symbols {
-		if symbol := &n.in.Merged.Symbols[i]; symbol.Kind == inventory.KindMethod && symbol.Exported {
-			methods = append(methods, symbol)
-		}
-	}
-	return methods
 }
 
 // widen folds one reference into the spread of the declaration it names.
@@ -337,27 +294,25 @@ type carrier struct {
 	isType bool
 }
 
-// readCarriers keys every type of the target by its carriers in one configuration,
-// adding to held: a function, method, variable or constant whose type names it, an
-// exported field whose type names it, an exported member of the type itself, and a
-// type whose definition names it ([typeNamesIn]), wherever the target declares the
-// carrier. An unexported function, method, variable or constant reaches no further
-// than its package unless a configured root names it, so keying it widens nothing
-// else. It adds to promoted, for each exported method an embedded field promotes to
-// a type of the target, that type: the method a selector on the type resolves to.
-func readCarriers(one *Configured, held map[inventory.SymbolID][]carrier, promoted map[inventory.SymbolID][]inventory.SymbolID) {
+// readCarriers keys every type of the target by its carriers in its own package
+// in one configuration, adding to held: an exported function, method, variable or
+// constant whose type names it, an exported field whose type names it, an exported
+// member of the type itself, and a type whose definition names it ([typeNamesIn]).
+func readCarriers(one *Configured, held map[inventory.SymbolID][]carrier) {
 	if one.Facts == nil {
 		return
 	}
 	for p := range one.Facts.Typed() {
-		k := carrierKeys{held: held, promoted: promoted, one: one}
+		k := carrierKeys{held: held, one: one, path: p.Types.Path()}
 		declared := p.Types.Scope()
 		for _, name := range declared.Names() {
 			switch object := declared.Lookup(name).(type) {
 			case *types.TypeName:
 				k.typeName(object)
 			case *types.Func, *types.Var, *types.Const:
-				k.names(object, false, object.Type())
+				if object.Exported() {
+					k.names(object, false, object.Type())
+				}
 			}
 		}
 	}
@@ -365,15 +320,15 @@ func readCarriers(one *Configured, held map[inventory.SymbolID][]carrier, promot
 
 // carrierKeys adds the carriers one package of one configuration declares.
 type carrierKeys struct {
-	held     map[inventory.SymbolID][]carrier
-	promoted map[inventory.SymbolID][]inventory.SymbolID
-	one      *Configured
+	held map[inventory.SymbolID][]carrier
+	one  *Configured
+	path string
 }
 
-// names keys every type of the target t spells to the carrier object.
+// names keys every type of the package t spells to the carrier object.
 func (k *carrierKeys) names(object types.Object, isType bool, t types.Type) {
 	spelled := make(map[*types.TypeName]bool)
-	typeNamesIn(spelled, t)
+	typeNamesIn(spelled, k.path, t)
 	for name := range spelled {
 		if name != object {
 			k.add(name, object, isType)
@@ -390,13 +345,11 @@ func (k *carrierKeys) add(name *types.TypeName, object types.Object, isType bool
 	}
 }
 
-// typeName keys the carriers one type declares: its definition and its type
-// parameters' constraints, for every type they name, its methods and its interface's
-// exported methods, for itself and for the types they name, and the methods its
-// embedded fields promote to it.
+// typeName keys the carriers one type declares: its definition, for every type it
+// names, and its exported members, for itself and for the types they name.
 func (k *carrierKeys) typeName(object *types.TypeName) {
 	if object.IsAlias() {
-		k.names(object, true, object.Type())
+		k.names(object, true, types.Unalias(object.Type()))
 		return
 	}
 	defined, isNamed := object.Type().(*types.Named)
@@ -404,42 +357,21 @@ func (k *carrierKeys) typeName(object *types.TypeName) {
 		return
 	}
 	k.names(object, true, defined.Underlying())
-	for param := range defined.TypeParams().TypeParams() {
-		k.names(object, true, param.Constraint())
-	}
 	for method := range defined.Methods() {
-		k.add(object, method, false)
-		k.names(method, false, method.Signature())
+		if method.Exported() {
+			k.add(object, method, false)
+			k.names(method, false, method.Signature())
+		}
 	}
 	switch underlying := defined.Underlying().(type) {
 	case *types.Struct:
 		k.fields(object, underlying)
-		k.promotedTo(object, defined)
 	case *types.Interface:
 		for method := range underlying.ExplicitMethods() {
 			if method.Exported() {
 				k.add(object, method, false)
 				k.names(method, false, method.Signature())
 			}
-		}
-	}
-}
-
-// promotedTo keys each exported method an embedded field promotes to the defined type
-// of owner to owner. The pointer's method set holds every method a selector resolves
-// to, and leaves out a name two embeddings promote at one depth or a shallower member
-// hides.
-func (k *carrierKeys) promotedTo(owner *types.TypeName, defined *types.Named) {
-	by, held := k.one.Resolve.Object(owner)
-	if !held {
-		return
-	}
-	for selection := range types.NewMethodSet(types.NewPointer(defined)).Methods() {
-		if len(selection.Index()) < 2 || !selection.Obj().Exported() {
-			continue
-		}
-		if id, inventoried := k.one.Resolve.Object(selection.Obj()); inventoried && !slices.Contains(k.promoted[id], by) {
-			k.promoted[id] = append(k.promoted[id], by)
 		}
 	}
 }
@@ -481,23 +413,22 @@ func exposureOf(carriers map[inventory.SymbolID][]carrier, reach map[inventory.S
 	return exposed
 }
 
-// typeNamesIn adds to held every type that t spells, through any composite type, a
-// signature's parameters, results and type parameters' constraints, a constraint's
-// terms, a type argument of a defined type or an alias, and the exported members of
-// a struct or an interface with no name, with each exported field an unexported
-// embedded field promotes that a selector on the struct resolves to: any other
-// unexported member is out of reach of code outside the package.
-func typeNamesIn(held map[*types.TypeName]bool, t types.Type) {
-	(&typeNameWalk{held: held}).walk(t)
+// typeNamesIn adds to held every type of the package at path that t spells, through
+// any composite type, a signature's parameters and results, a type argument and the
+// exported members of a struct or an interface with no name: an unexported member is
+// out of reach of code outside the package.
+func typeNamesIn(held map[*types.TypeName]bool, path string, t types.Type) {
+	(&typeNameWalk{held: held, path: path}).walk(t)
 }
 
 // typeNameWalk is one [typeNamesIn] walk.
 type typeNameWalk struct {
 	held map[*types.TypeName]bool
+	path string
 }
 
 func (w *typeNameWalk) keep(name *types.TypeName) {
-	if name.Pkg() != nil {
+	if name.Pkg() != nil && name.Pkg().Path() == w.path {
 		w.held[name] = true
 	}
 }
@@ -507,32 +438,11 @@ func (w *typeNameWalk) walk(t types.Type) {
 	case *types.Alias:
 		w.keep(t.Obj())
 		w.walk(t.Rhs())
-		w.list(t.TypeArgs())
 	case *types.Named:
 		w.keep(t.Obj())
-		w.list(t.TypeArgs())
-	case *types.Signature:
-		for param := range t.TypeParams().TypeParams() {
-			w.walk(param.Constraint())
+		for arg := range t.TypeArgs().Types() {
+			w.walk(arg)
 		}
-		w.tuple(t.Params())
-		w.tuple(t.Results())
-	case *types.Union:
-		for term := range t.Terms() {
-			w.walk(term.Type())
-		}
-	case *types.Struct:
-		w.structFields(t)
-	case *types.Interface:
-		w.interfaceMembers(t)
-	default:
-		w.composite(t)
-	}
-}
-
-// composite walks the element, and a map's key, of a composite type with no name.
-func (w *typeNameWalk) composite(t types.Type) {
-	switch t := t.(type) {
 	case *types.Pointer:
 		w.walk(t.Elem())
 	case *types.Slice:
@@ -544,12 +454,13 @@ func (w *typeNameWalk) composite(t types.Type) {
 	case *types.Map:
 		w.walk(t.Key())
 		w.walk(t.Elem())
-	}
-}
-
-func (w *typeNameWalk) list(args *types.TypeList) {
-	for arg := range args.Types() {
-		w.walk(arg)
+	case *types.Signature:
+		w.tuple(t.Params())
+		w.tuple(t.Results())
+	case *types.Struct:
+		w.structFields(t)
+	case *types.Interface:
+		w.interfaceMembers(t)
 	}
 }
 
@@ -561,37 +472,8 @@ func (w *typeNameWalk) tuple(tuple *types.Tuple) {
 
 func (w *typeNameWalk) structFields(st *types.Struct) {
 	for field := range st.Fields() {
-		switch {
-		case field.Exported():
+		if field.Exported() {
 			w.walk(field.Type())
-		case field.Embedded():
-			w.promotedFields(st, field, make(map[*types.Struct]bool))
-		}
-	}
-}
-
-// promotedFields walks the type of each exported field the unexported embedded field
-// promotes to st, through unexported embeddings within it, where a selector on st
-// resolves to that field: a name two embeddings promote at one depth selects
-// nothing, and a shallower field of the same name hides it.
-func (w *typeNameWalk) promotedFields(st *types.Struct, embedded *types.Var, seen map[*types.Struct]bool) {
-	t := embedded.Type()
-	if pointer, isPointer := t.Underlying().(*types.Pointer); isPointer {
-		t = pointer.Elem()
-	}
-	inner, isStruct := t.Underlying().(*types.Struct)
-	if !isStruct || seen[inner] {
-		return
-	}
-	seen[inner] = true
-	for field := range inner.Fields() {
-		switch {
-		case field.Exported():
-			if selected, _, _ := types.LookupFieldOrMethod(st, false, field.Pkg(), field.Name()); selected == field {
-				w.walk(field.Type())
-			}
-		case field.Embedded():
-			w.promotedFields(st, field, seen)
 		}
 	}
 }

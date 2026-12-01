@@ -48,16 +48,16 @@ type pass struct {
 	// leftOutImported every one it imports directly ([load.Result.LeftOut]).
 	leftOutReached, leftOutImported map[string]bool
 
-	deprecated map[inventory.SymbolID]bool
-	enumerated map[inventory.SymbolID]string
-	literals   map[string][]literalSite
-	constTypes map[inventory.SymbolID]inventory.SymbolID
-	twins      *twins
-	carriers   map[inventory.SymbolID][]carrier            // [readCarriers]
-	promoted   map[inventory.SymbolID][]inventory.SymbolID // [readCarriers]
-	satisfying map[inventory.SymbolID]bool                 // [pass.readSatisfying]
-	cascades   *cascades
-	artifacts  *artifactFacts
+	deprecated  map[inventory.SymbolID]bool
+	enumerated  map[inventory.SymbolID]string
+	literals    map[string][]literalSite
+	constTypes  map[inventory.SymbolID]inventory.SymbolID
+	twins       *twins
+	carriers    map[inventory.SymbolID][]carrier // [readCarriers]
+	rootReached map[inventory.SymbolID]bool      // [pass.readRootReach]
+	satisfying  map[inventory.SymbolID]bool      // [pass.readSatisfying]
+	cascades    *cascades
+	artifacts   *artifactFacts
 
 	// seenLiterals is every literal site [readLiterals] kept, so a file two
 	// configurations compile counts its literals once.
@@ -147,7 +147,7 @@ func newPass(in *Input) (*pass, error) {
 	a.fixed = make(map[inventory.SymbolID]bool)
 	a.twins = newTwins()
 	a.carriers = make(map[inventory.SymbolID][]carrier)
-	a.promoted = make(map[inventory.SymbolID][]inventory.SymbolID)
+	a.rootReached = make(map[inventory.SymbolID]bool)
 	a.satisfying = make(map[inventory.SymbolID]bool)
 	a.interfaces = newInterfaceFacts(a)
 	if err := each(in.Per, a.readDeclarations); err != nil {
@@ -193,7 +193,8 @@ func newPass(in *Input) (*pass, error) {
 // readDeclarations reads what one configuration's declarations say: deprecation
 // markers, enumerated types, name literals and constant types, interfaces and
 // satisfaction assertions, methods an outside interface fixes, platform twins, and
-// each type's carriers and implementors for the narrowing kinds.
+// each type's carriers and implementors and what the configured roots reach for the
+// narrowing kinds.
 func (in *pass) readDeclarations(_ int, one *Configured) error {
 	files := sourcesOf(one)
 	for _, typed := range files {
@@ -204,7 +205,8 @@ func (in *pass) readDeclarations(_ int, one *Configured) error {
 	in.interfaces.configuration(in, one, files)
 	readFixed(one, in.fixed)
 	in.twins.read(one, files)
-	readCarriers(one, in.carriers, in.promoted)
+	readCarriers(one, in.carriers)
+	in.readRootReach(one)
 	in.readSatisfying(one)
 	return nil
 }
