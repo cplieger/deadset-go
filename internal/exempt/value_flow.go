@@ -206,7 +206,7 @@ func (r *declarationReader) typeAssertion(call *ast.CallExpr) {
 }
 
 // typeAssertValue reads an instantiation of reflect.TypeAssert taken as a value
-// rather than called as the assertion of its interface on a receiver the walk
+// rather than called as the assertion of its type argument on a receiver the walk
 // cannot follow: whatever calls it, the analysis does not follow.
 func (r *declarationReader) typeAssertValue(n ast.Expr, stack []ast.Node) {
 	asserted, is := typeAssertOf(r.info, n)
@@ -222,8 +222,8 @@ func (r *declarationReader) typeAssertValue(n ast.Expr, stack []ast.Node) {
 }
 
 // assertion reads one assertion of a function's body on x to each type of named
-// that is an interface ([assertedValue]), and every operand the body hands to
-// reflect.ValueOf.
+// that is an interface or a type parameter ([assertedOf], [assertedValue]), and
+// every operand the body hands to reflect.ValueOf.
 func (r *declarationReader) assertion(x ast.Expr, named []ast.Expr, at ast.Node) {
 	fd, declares := r.decl.(*ast.FuncDecl)
 	if r.enclosing == nil || !declares || fd.Body == nil {
@@ -235,8 +235,8 @@ func (r *declarationReader) assertion(x ast.Expr, named []ast.Expr, at ast.Node)
 		if t == nil {
 			continue
 		}
-		if iface, isInterface := types.Unalias(t).Underlying().(*types.Interface); isInterface {
-			asserted = append(asserted, assertedInterface{iface: iface, name: types.TypeString(t, nil)})
+		if a, asserts := assertedOf(t); asserts {
+			asserted = append(asserted, a)
 		}
 	}
 	if a, reads := assertedValue(r.flow.reflectWalkOf(r.info, fd), x, asserted, at); reads {

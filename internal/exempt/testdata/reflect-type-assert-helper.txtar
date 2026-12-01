@@ -1,0 +1,45 @@
+The program of the corpus fixture encoding-reflection-type-assert-to-a-type-parameter:
+a generic helper asserts its type parameter through reflect.TypeAssert[T], and its
+instantiation with ranged reaches seq.Range; counter.Reset stays unretained.
+
+-- go.mod --
+module example.com/tahelper
+
+go 1.27.1
+-- main.go --
+// Command target reads a field's bounds through a generic assertion helper.
+package main
+
+import "reflect"
+
+// ranged is the interface the helper is instantiated with.
+type ranged interface{ Range() int }
+
+// seq is the field's type.
+type seq struct{ n int }
+
+// Range is called only through the interface the helper's instantiation asserts.
+func (s seq) Range() int { return s.n }
+
+// holder holds the field the helper reads.
+type holder struct{ S seq }
+
+// counter is a type the program never hands to reflection.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+// as asserts T on what v holds.
+func as[T any](v reflect.Value) (T, bool) { return reflect.TypeAssert[T](v) }
+
+func main() {
+	fv := reflect.ValueOf(holder{S: seq{n: 3}}).Field(0)
+	if r, ok := as[ranged](fv); ok {
+		println(r.Range())
+	}
+	println(counter{n: 1}.count())
+}

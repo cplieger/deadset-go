@@ -121,3 +121,58 @@ func TestReflectTypeAssertTakenAsAValueRetainsAsAWalkThatCannotFollow(t *testing
 		}
 	}
 }
+
+// An assertion to an interface built from a type parameter, as a literal or as an
+// interface the generic function declares, asserts what each instantiation makes,
+// which retains every method of the field types the walk follows it to.
+func TestAnAssertionToAnInterfaceOfATypeParameterRetainsTheFieldTypesMethods(t *testing.T) {
+	t.Parallel()
+	got := retainedRefs(t, analysisOf(t, "reflect-assert-type-parameter.txtar", Options{}), vocab.EncodingReflection)
+	for _, want := range []string{"go://example.com/rtp#lit.Get", "go://example.com/rtp#local.Get"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("EncodingReflectionDetector(reflect-assert-type-parameter.txtar) retained %v, want %s among them", got, want)
+		}
+	}
+	if slices.Contains(got, "go://example.com/rtp#idle.Unused") {
+		t.Errorf("EncodingReflectionDetector(reflect-assert-type-parameter.txtar) retained %v, want no idle.Unused: idle is never handed to reflection", got)
+	}
+}
+
+// reflect.TypeAssert[T] taken as a value, T a type parameter, is the assertion on
+// a receiver the walk cannot follow.
+func TestReflectTypeAssertOfATypeParameterTakenAsAValueRetainsAsAWalkThatCannotFollow(t *testing.T) {
+	t.Parallel()
+	got := retainedRefs(t, analysisOf(t, "reflect-type-assert-value-type-parameter.txtar", Options{}), vocab.EncodingReflection)
+	if !slices.Contains(got, "go://example.com/rtvp#held.Range") {
+		t.Errorf("EncodingReflectionDetector(reflect-type-assert-value-type-parameter.txtar) retained %v, want held.Range among them", got)
+	}
+	if slices.Contains(got, "go://example.com/rtvp#idle.Unused") {
+		t.Errorf("EncodingReflectionDetector(reflect-type-assert-value-type-parameter.txtar) retained %v, want no idle.Unused: idle is never handed to reflection", got)
+	}
+}
+
+// The programs of the corpus fixtures on a generic assertion helper: an assertion
+// to a type parameter, through reflect.TypeAssert[T] or v.Interface().(T), or to an
+// interface built from one, asserts what each instantiation makes, so the method
+// the instantiation reaches is retained and a method never handed to reflection
+// is not.
+func TestAGenericAssertionHelperRetainsWhatItsInstantiationReaches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ archive, module, reached string }{
+		{"reflect-type-assert-helper.txtar", "tahelper", "seq.Range"},
+		{"reflect-interface-assert-helper.txtar", "iahelper", "seq.Range"},
+		{"reflect-interface-of-a-type-parameter.txtar", "gihelper", "cell.Get"},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			t.Parallel()
+			got := retainedRefs(t, analysisOf(t, tc.archive, Options{}), vocab.EncodingReflection)
+			prefix := "go://example.com/" + tc.module + "#"
+			if !slices.Contains(got, prefix+tc.reached) {
+				t.Errorf("EncodingReflectionDetector(%s) retained %v, want %s among them", tc.archive, got, tc.reached)
+			}
+			if slices.Contains(got, prefix+"counter.Reset") {
+				t.Errorf("EncodingReflectionDetector(%s) retained %v, want no counter.Reset: counter is never handed to reflection", tc.archive, got)
+			}
+		})
+	}
+}

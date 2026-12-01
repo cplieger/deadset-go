@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
@@ -42,11 +43,11 @@ var reflectValueConstructors = map[string]bool{
 	"MakeChan": false, "MakeFunc": false, reflectNew: true, "NewAt": true,
 }
 
-// fieldAssertion is one assertion to interface types of what Interface returns
-// for a reflect.Value: what the walk followed the receiver back to, and where the
-// assertion is written. followed is false where the walk could not follow the
-// receiver to the operands handed to reflect.ValueOf, reflect.TypeOf or
-// reflect.TypeFor.
+// fieldAssertion is one assertion to interface types or type parameters of what
+// Interface returns for a reflect.Value: what the walk followed the receiver back
+// to, and where the assertion is written. followed is false where the walk could
+// not follow the receiver to the operands handed to reflect.ValueOf,
+// reflect.TypeOf or reflect.TypeFor.
 type fieldAssertion struct {
 	at       ast.Node
 	asserted []assertedInterface
@@ -55,10 +56,80 @@ type fieldAssertion struct {
 	unseen   bool // a call through a function value the analysis does not follow, of Interface's shape
 }
 
-// assertedInterface is one interface an assertion names, with its spelling.
+// assertedInterface is one interface an assertion names, with its spelling. open
+// marks a type parameter, or an interface built from one, whose methods each
+// instantiation decides, so iface does not name them.
 type assertedInterface struct {
 	iface *types.Interface
 	name  string
+	open  bool
+}
+
+// assertedOf is what an assertion to t asserts, and false where t is no interface
+// and no type parameter. A type parameter's Underlying is its constraint, which
+// does not name what an instantiation asserts.
+func assertedOf(t types.Type) (assertedInterface, bool) {
+	name := types.TypeString(t, nil)
+	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam {
+		return assertedInterface{name: name, open: true}, true
+	}
+	iface, isInterface := types.Unalias(t).Underlying().(*types.Interface)
+	if !isInterface {
+		return assertedInterface{}, false
+	}
+	return assertedInterface{iface: iface, name: name, open: mentionsTypeParam(iface)}, true
+}
+
+// mentionsTypeParam reports whether a type parameter appears anywhere in t: in a
+// method signature, an element, a field, a type argument, or the underlying type
+// of a type declared inside a generic function.
+func mentionsTypeParam(t types.Type) bool {
+	seen := make(map[types.Type]bool)
+	stack := []types.Type{t}
+	for len(stack) > 0 {
+		cur := types.Unalias(stack[len(stack)-1])
+		stack = stack[:len(stack)-1]
+		if cur == nil || seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		if _, isParam := cur.(*types.TypeParam); isParam {
+			return true
+		}
+		stack = append(stack, typeParts(cur)...)
+	}
+	return false
+}
+
+// typeParts is each type one level below t that a type parameter may appear in.
+func typeParts(t types.Type) []types.Type {
+	var parts []types.Type
+	switch u := t.(type) {
+	case *types.Named:
+		parts = slices.Collect(u.TypeArgs().Types())
+		if obj := u.Obj(); obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
+			parts = append(parts, u.Underlying())
+		}
+	case *types.Interface:
+		for m := range u.Methods() {
+			parts = append(parts, m.Type())
+		}
+	case *types.Signature:
+		parts = append(parts, u.Params(), u.Results())
+	case *types.Tuple:
+		for v := range u.Variables() {
+			parts = append(parts, v.Type())
+		}
+	case *types.Struct:
+		for field := range u.Fields() {
+			parts = append(parts, field.Type())
+		}
+	case *types.Map:
+		parts = append(parts, u.Key(), u.Elem())
+	case interface{ Elem() types.Type }: // a pointer, slice, array or channel
+		parts = append(parts, u.Elem())
+	}
+	return parts
 }
 
 // reflectHeld is one value a reflect.Value expression may hold, or one type a
@@ -138,7 +209,7 @@ func (a *fieldAssertion) follow(walk *reflectWalk, recv ast.Expr, inBody bool) {
 }
 
 // typeAssertCalled is the assertion a call of reflect.TypeAssert[T](v) makes, T
-// an interface, read as v.Interface().(T) ([assertedValue]).
+// an interface or a type parameter, read as v.Interface().(T) ([assertedValue]).
 func typeAssertCalled(walk *reflectWalk, call *ast.CallExpr) (fieldAssertion, bool) {
 	asserted, is := typeAssertOf(walk.info, call.Fun)
 	if !is || len(asserted) == 0 || len(call.Args) != 1 {
@@ -150,14 +221,14 @@ func typeAssertCalled(walk *reflectWalk, call *ast.CallExpr) (fieldAssertion, bo
 }
 
 // typeAssertOf reports whether expr names an instantiation of reflect.TypeAssert,
-// and the interface its type argument is, if it is one.
+// and what its type argument asserts ([assertedOf]), if it asserts one.
 func typeAssertOf(info *types.Info, expr ast.Expr) ([]assertedInterface, bool) {
 	t, is := reflectInstance(info, expr, reflectTypeAssert)
 	if !is {
 		return nil, false
 	}
-	if iface, isInterface := types.Unalias(t).Underlying().(*types.Interface); isInterface {
-		return []assertedInterface{{iface: iface, name: types.TypeString(t, nil)}}, true
+	if asserted, asserts := assertedOf(t); asserts {
+		return []assertedInterface{asserted}, true
 	}
 	return nil, true
 }
@@ -207,10 +278,11 @@ func returnsInterfaceValue(t types.Type) bool {
 
 // fieldAssertion records what one assertion on what Interface returns retains.
 // A value the walk computes one static type for has the methods each asserted
-// interface requires retained on that type. Any other value has every method of
-// every type reachable from the operand it was followed back to retained, and an
-// assertion whose receiver the walk did not follow retains every method of every
-// type reachable from every operand a reflect.Value may hold a value of
+// interface requires retained on that type. Any other value, and any value an open
+// assertion ([assertedInterface]) is followed to, has every method of every type
+// reachable from the operand it was followed back to retained, and an assertion
+// whose receiver the walk did not follow retains every method of every type
+// reachable from every operand a reflect.Value may hold a value of
 // ([flowGraph.reflectedValues]).
 func (f *encodingFlow) fieldAssertion(a *fieldAssertion) error {
 	followed := a.followed && (!a.unseen || !f.graph.interfaceValued)
@@ -227,7 +299,7 @@ func (f *encodingFlow) fieldAssertion(a *fieldAssertion) error {
 			switch {
 			case held.ro != readWritable && held.at != nil:
 				continue // Interface panics on a value read from a field that is not exported
-			case held.at != nil:
+			case held.at != nil && !asserted.open:
 				f.keepImplementing(held.at, asserted.iface, &site, detail)
 				continue
 			}
