@@ -1,0 +1,43 @@
+One package that panics again with an error a helper returns, so the analysis
+cannot tell which type the panic carries, beside a type with a String method
+only a test calls and no Error method.
+
+-- go.mod --
+module example.com/unfollowed
+
+go 1.27.1
+-- unfollowed.go --
+package unfollowed
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// wrapped holds a value a function panicked with.
+type wrapped struct{ v any }
+
+// Error is called only by a test, and by the runtime's panic printer.
+func (w wrapped) Error() string { return fmt.Sprint(w.v) }
+
+// note has no Error method, so it is never an error.
+type note struct{ size int }
+
+// String is called only by a test.
+func (n note) String() string { return "note " + strconv.Itoa(n.size) }
+
+func wrap(v any) error { return wrapped{v: v} }
+
+func run(fn func()) {
+	defer func() {
+		if v := recover(); v != nil {
+			x := wrap(v)
+			panic(x)
+		}
+	}()
+	fn()
+}
+
+func Run() { run(func() {}) }
+
+func Other() { fmt.Println(note{size: 3}.size) }

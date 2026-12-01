@@ -1,0 +1,30 @@
+One package that panics with a value of a struct type with no name that embeds a
+pointer to an error type, beside an error type that never reaches a panic.
+
+-- go.mod --
+module example.com/unnamed
+
+go 1.27.1
+-- unnamed.go --
+package unnamed
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// inner is the error a command panics with inside a struct with no name.
+type inner struct{ code int }
+
+// Error is called only by a test, and by the runtime's panic printer.
+func (i *inner) Error() string { return "inner " + strconv.Itoa(i.code) }
+
+// fault never reaches a panic or an interface.
+type fault struct{ code int }
+
+// Error is called only by a test.
+func (f *fault) Error() string { return "fault " + strconv.Itoa(f.code) }
+
+func Run() { panic(struct{ *inner }{&inner{code: 2}}) }
+
+func Other() { fmt.Println((&fault{code: 1}).code) }

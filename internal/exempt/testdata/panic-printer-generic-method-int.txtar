@@ -1,0 +1,21 @@
+One package that panics with a value of a generic type instantiated with int,
+whose String method returns its type parameter.
+
+-- go.mod --
+module example.com/genericint
+
+go 1.27.1
+-- genericint.go --
+package genericint
+
+import "fmt"
+
+// msg carries the number a command panics with.
+type msg[T any] struct{ v T }
+
+// String is called only by a test.
+func (m msg[T]) String() T { return m.v }
+
+func Run() { panic(msg[int]{v: 2}) }
+
+func Other() { fmt.Println(msg[int]{v: 1}.v) }

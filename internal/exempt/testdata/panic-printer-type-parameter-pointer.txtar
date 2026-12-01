@@ -1,0 +1,32 @@
+One package that panics with a pointer to a value of a type parameter whose
+constraint is ~int, beside a type whose underlying type is string.
+
+-- go.mod --
+module example.com/typepointer
+
+go 1.27.1
+-- typepointer.go --
+package typepointer
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// code is a status the command can panic with through a pointer.
+type code int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+// quiet is outside the type set of ~int.
+type quiet string
+
+// String is called only by a test.
+func (q quiet) String() string { return "quiet " + string(q) }
+
+func fail[T ~int](v T) { panic(&v) }
+
+func Run() { fail(code(2)) }
+
+func Other() { fmt.Println(string(quiet("a"))) }

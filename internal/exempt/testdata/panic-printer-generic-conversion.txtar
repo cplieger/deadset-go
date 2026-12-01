@@ -1,0 +1,32 @@
+One package that panics with the fmt.Stringer a generic function converts its
+type argument to, beside a type with an Error method only and no String method.
+
+-- go.mod --
+module example.com/genericconv
+
+go 1.27.1
+-- genericconv.go --
+package genericconv
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// mark is a status a generic function converts to a fmt.Stringer.
+type mark int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (m mark) String() string { return "mark " + strconv.Itoa(int(m)) }
+
+// quiet has no String method, so it is never a fmt.Stringer.
+type quiet int
+
+// Error is called only by a test.
+func (q quiet) Error() string { return "quiet " + strconv.Itoa(int(q)) }
+
+func box[T fmt.Stringer](v T) fmt.Stringer { return v }
+
+func Run() { panic(box(mark(3))) }
+
+func Other() { fmt.Println(int(quiet(1))) }

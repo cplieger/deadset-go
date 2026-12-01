@@ -1,0 +1,40 @@
+One package that assigns a value into an existing fmt.Stringer variable through
+a short variable declaration that redeclares it, then panics with the variable,
+beside a type with an Error method only.
+
+-- go.mod --
+module example.com/redeclared
+
+go 1.27.1
+-- redeclared.go --
+package redeclared
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// code is a status the command stores in a fmt.Stringer and panics with.
+type code int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+// note has no String method.
+type note int
+
+// Error is called only by a test.
+func (n note) Error() string { return "note " + strconv.Itoa(int(n)) }
+
+func report(n int) {
+	var v fmt.Stringer
+	v, ok := code(n), n > 0
+	if ok {
+		panic(v)
+	}
+	fmt.Println(int(note(n)))
+}
+
+func Run() { report(2) }
+
+func Other() { report(0) }

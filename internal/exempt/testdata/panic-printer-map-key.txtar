@@ -1,0 +1,42 @@
+One package that stores a value as the key of a map whose key type is
+fmt.Stringer through an indexed assignment, then panics with a key it ranges
+over, beside a type with an Error method only.
+
+-- go.mod --
+module example.com/mapkey
+
+go 1.27.1
+-- mapkey.go --
+package mapkey
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// code is a status the command stores as a map key and panics with.
+type code int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+// note has no String method.
+type note int
+
+// Error is called only by a test.
+func (n note) Error() string { return "note " + strconv.Itoa(int(n)) }
+
+func report(n int) {
+	m := map[fmt.Stringer]int{}
+	m[code(n)] = 1
+	if n > 0 {
+		for k := range m {
+			panic(k)
+		}
+	}
+	fmt.Println(int(note(n)))
+}
+
+func Run() { report(2) }
+
+func Other() { report(0) }

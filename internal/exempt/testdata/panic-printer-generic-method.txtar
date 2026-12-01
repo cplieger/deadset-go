@@ -1,0 +1,31 @@
+One package that panics with a value of a generic type instantiated with string,
+whose String method returns its type parameter, beside a type whose String
+method nothing reaches but a test.
+
+-- go.mod --
+module example.com/genericmethod
+
+go 1.27.1
+-- genericmethod.go --
+package genericmethod
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// msg carries the text a command panics with.
+type msg[T any] struct{ v T }
+
+// String is called only by a test, and by the runtime's panic printer.
+func (m msg[T]) String() T { return m.v }
+
+// quiet never reaches a panic.
+type quiet int
+
+// String is called only by a test.
+func (q quiet) String() string { return "quiet " + strconv.Itoa(int(q)) }
+
+func Run() { panic(msg[string]{v: "boom"}) }
+
+func Other() { fmt.Println(int(quiet(1))) }

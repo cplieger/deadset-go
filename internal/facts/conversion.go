@@ -14,8 +14,8 @@ import (
 )
 
 // Conversion is one site where a value reaches a position typed as an interface: an
-// assertion, conversion, argument, result, assignment, stored element, send, range
-// assignment, or a type argument whose constraint declares methods.
+// assertion, conversion, argument, result, assignment, stored element or map key,
+// send, range assignment, or a type argument whose constraint declares methods.
 //
 // From is the value's type, possibly an interface, never a type parameter. To is
 // the structural interface reached, stated in From's reading so [Satisfies] decides
@@ -134,6 +134,8 @@ func (s *conversionScan) visit(n ast.Node) bool {
 		s.valueSpec(n)
 	case *ast.AssignStmt:
 		s.assign(n)
+	case *ast.IncDecStmt:
+		s.mapKey(n.X)
 	case *ast.ReturnStmt:
 		s.returnStmt(n)
 	case *ast.CallExpr:
@@ -206,17 +208,51 @@ func (s *conversionScan) valueSpec(spec *ast.ValueSpec) {
 }
 
 // assign records an assignment into a variable, a field, an element or a
-// dereference of interface type. A short variable declaration gives its
-// destination the type of the value, so it converts nothing.
+// dereference of interface type, and the key an indexed assignment stores into a
+// map. A short variable declaration gives each name it declares the type of the
+// value, so it converts nothing there, and assigns into each name it redeclares,
+// whose type it keeps.
 func (s *conversionScan) assign(a *ast.AssignStmt) {
-	if a.Tok != token.ASSIGN {
+	for _, l := range a.Lhs {
+		s.mapKey(l)
+	}
+	if a.Tok != token.ASSIGN && a.Tok != token.DEFINE {
 		return
 	}
 	declared := make([]types.Type, 0, len(a.Lhs))
 	for _, l := range a.Lhs {
-		declared = append(declared, s.typeOf(l))
+		declared = append(declared, s.destination(a.Tok, l))
 	}
 	s.into(declared, a.Rhs)
+}
+
+// destination is the type the left operand of an assignment receives its value
+// as, and nil for a name a short variable declaration declares, which the type
+// checker records in Defs, where a name it redeclares is recorded in Uses.
+func (s *conversionScan) destination(tok token.Token, l ast.Expr) types.Type {
+	if tok != token.DEFINE {
+		return s.typeOf(l)
+	}
+	id, isIdent := l.(*ast.Ident)
+	if !isIdent {
+		return nil
+	}
+	if v, redeclared := s.info.Uses[id].(*types.Var); redeclared {
+		return v.Type()
+	}
+	return nil
+}
+
+// mapKey records the key an index expression stores into a map where it is the
+// left operand of an assignment or an increment, against the map's key type.
+func (s *conversionScan) mapKey(l ast.Expr) {
+	index, isIndex := ast.Unparen(l).(*ast.IndexExpr)
+	if !isIndex {
+		return
+	}
+	if m, isMap := gotypes.Underlying(s.typeOf(index.X)).(*types.Map); isMap {
+		s.record(m.Key(), index.Index)
+	}
 }
 
 // returnStmt records a value returned into a result of interface type.

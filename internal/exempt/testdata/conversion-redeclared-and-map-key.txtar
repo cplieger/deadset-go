@@ -1,0 +1,45 @@
+One package that stores a value into an existing interface-typed variable
+through a short variable declaration that redeclares it, and a second value as
+the key of a map whose key type is that interface through an indexed assignment
+and an increment, beside a type whose value only a short variable declaration
+declares. The conversion set holds the first three, so interface-satisfaction
+retains their Count methods, and not the fourth.
+
+-- go.mod --
+module example.com/redeclared
+
+go 1.27.1
+-- redeclared.go --
+package redeclared
+
+// Counter reports a count.
+type Counter interface{ Count() int }
+
+type held struct{ n int }
+
+func (h held) Count() int { return h.n }
+
+type keyed struct{ n int }
+
+func (k keyed) Count() int { return k.n }
+
+type bumped struct{ n int }
+
+func (b bumped) Count() int { return b.n }
+
+type plain struct{ n int }
+
+func (p plain) Count() int { return p.n }
+
+// Store keeps a held value in c, a keyed and a bumped value as keys of m.
+func Store(m map[Counter]int) int {
+	var c Counter
+	c, ok := held{n: 1}, len(m) > 0
+	m[keyed{n: 2}] = 1
+	m[bumped{n: 3}]++
+	p := plain{n: 4}
+	if ok {
+		return c.Count() + p.n
+	}
+	return p.n
+}

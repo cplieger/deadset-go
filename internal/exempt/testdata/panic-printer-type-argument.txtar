@@ -1,8 +1,5 @@
-One package that panics with a value of a type parameter, and one that panics
-with what a generic function converts to an interface, each instantiated with a
-type whose String method no production code calls, beside a type no
-instantiation or conversion names. The class retains the two String methods and
-not the third.
+One package that panics with a value of a type parameter whose constraint is
+~int, instantiated with one type, beside a type whose underlying type is string.
 
 -- go.mod --
 module example.com/typeargs
@@ -11,26 +8,25 @@ go 1.27.1
 -- typeargs.go --
 package typeargs
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
+// code is a status the command can panic with through a type parameter.
 type code int
 
+// String is called only by a test, and by the runtime's panic printer.
 func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
 
-type mark int
+// quiet is outside the type set of ~int.
+type quiet string
 
-func (m mark) String() string { return "mark " + strconv.Itoa(int(m)) }
-
-type quiet int
-
-func (q quiet) String() string { return "quiet " + strconv.Itoa(int(q)) }
+// String is called only by a test.
+func (q quiet) String() string { return "quiet " + string(q) }
 
 func fail[T ~int](v T) { panic(v) }
 
-func box[T any](v T) any { return v }
+func Run() { fail(code(2)) }
 
-func Fail() { fail(code(2)) }
-
-func Box() { panic(box(mark(3))) }
-
-func Quiet() int { return int(quiet(1)) }
+func Other() { fmt.Println(string(quiet("a"))) }

@@ -196,6 +196,32 @@ func TestInterfaceSatisfactionRetainsEveryMethodOfAMultiMethodInterfaceAtEverySi
 	}
 }
 
+// A short variable declaration that redeclares an interface-typed variable assigns
+// into it, and an indexed assignment or increment on a map stores its key, so each
+// value they store is a conversion to the interface; a name the declaration
+// declares takes the value's own type and converts nothing.
+func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testing.T) {
+	t.Parallel()
+	const archive = "conversion-redeclared-and-map-key.txtar"
+	in := inputOf(t, archive, Options{})
+	got := make(map[string]bool)
+	for _, e := range retainedBy(t, in, archive) {
+		for i := range in.Symbols {
+			if in.Symbols[i].ID == e.ID {
+				got[in.Symbols[i].Ref] = true
+			}
+		}
+	}
+	for _, typeName := range []string{"held", "keyed", "bumped"} {
+		if ref := "go://example.com/redeclared#" + typeName + ".Count"; !got[ref] {
+			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its store", archive, ref)
+		}
+	}
+	if ref := "go://example.com/redeclared#plain.Count"; got[ref] {
+		t.Errorf("InterfaceSatisfactionDetector(%s) retained %s, which no value reaches an interface through", archive, ref)
+	}
+}
+
 func TestInterfaceSatisfactionRetainsStrictlyLessThanTheConservativeRule(t *testing.T) {
 	t.Parallel()
 	in := inputOf(t, "unconverted-implementation.txtar", Options{})

@@ -304,10 +304,14 @@ func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 }
 
 // The runtime's panic printer calls Error, or else String, on what panic is handed:
-// a value of the type or a pointer to it keeps the type's method, and an argument of
-// an interface or type-parameter type keeps those of every type converted to an
-// interface or passed as a type argument whose method set has each method name the
-// argument's interface or constraint declares, only Error where that one declares it.
+// a value of the type or a pointer to it keeps the type's method, a struct with no
+// name the method it has by promotion, a generic type's method where it has the
+// form at the value's instantiation, and an argument of an interface or
+// type-parameter type, or a pointer to a type parameter, keeps those of every type
+// the program declares or instantiates whose method set has each method name the
+// argument's interface or constraint declares and that is in its type set, only
+// Error where that one declares it. Each archive holds one panic site, so no site
+// answers for another's.
 func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -319,11 +323,16 @@ func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 			want: slices.Concat(qualify("example.com/panics", "PanicError", "Error"),
 				qualify("example.com/panics", "code", "String"), qualify("example.com/panics", "label", "String")),
 		},
-		{archive: "panic-printer-unfollowed.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
-		{
-			archive: "panic-printer-type-argument.txtar",
-			want:    slices.Concat(qualify("example.com/typeargs", "code", "String"), qualify("example.com/typeargs", "mark", "String")),
-		},
+		{archive: "panic-printer-generic-method.txtar", want: qualify("example.com/genericmethod", "msg", "String")},
+		{archive: "panic-printer-generic-method-int.txtar"},
+		{archive: "panic-printer-unnamed-struct.txtar", want: qualify("example.com/unnamed", "inner", "Error")},
+		{archive: "panic-printer-interface-argument.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
+		{archive: "panic-printer-type-argument.txtar", want: qualify("example.com/typeargs", "code", "String")},
+		{archive: "panic-printer-type-parameter-pointer.txtar", want: qualify("example.com/typepointer", "code", "String")},
+		{archive: "panic-printer-generic-conversion.txtar", want: qualify("example.com/genericconv", "mark", "String")},
+		{archive: "panic-printer-error-precedence.txtar", want: qualify("example.com/precedence", "first", "Error")},
+		{archive: "panic-printer-redeclared-value.txtar", want: qualify("example.com/redeclared", "code", "String")},
+		{archive: "panic-printer-map-key.txtar", want: qualify("example.com/mapkey", "code", "String")},
 	} {
 		t.Run(test.archive, func(t *testing.T) {
 			t.Parallel()
