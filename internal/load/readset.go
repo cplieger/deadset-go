@@ -143,12 +143,13 @@ func unreadDirs(read readFiles, candidates []fileCandidate) map[dirID]bool {
 // [LeftOutLoaded] entry's packages compiled, by the entry's import path and
 // directory, the [fileCandidate] directories, the target's packages with a file,
 // which such a directory may import, and the configuration's own read set and
-// counted set ([compiledFiles]).
+// counted set ([compiledFiles]), and the commands it leaves unread.
 type settlement struct {
 	compiled, counted readFiles
 	files             map[PackageID][]string
 	left              []LeftOutPackage
 	candidates        []fileCandidate
+	commands          []unlistedCommand
 	targets           []PackageID
 }
 
@@ -157,7 +158,8 @@ type settlement struct {
 // counts: every entry of s.left but a loaded package's that is in such a
 // directory or whose files counted holds all of ([settlement.counts]), and one
 // [LeftOutUnloadable] entry for each such directory among its candidates, whose
-// packages may import every package of the target.
+// packages may import every package of the target, and one [LeftOutUnlisted]
+// entry for each unread command with a file counted does not hold.
 func (s *settlement) leftOut(unread map[dirID]bool, counted readFiles) []LeftOutPackage {
 	left := make([]LeftOutPackage, 0, len(s.left))
 	for i := range s.left {
@@ -176,6 +178,11 @@ func (s *settlement) leftOut(unread map[dirID]bool, counted readFiles) []LeftOut
 		if unread[c.id] && !added[c.id] {
 			added[c.id] = true
 			left = append(left, LeftOutPackage{Dir: c.dir, Module: c.module, Reason: LeftOutUnloadable, Imports: slices.Clone(s.targets), Reaches: slices.Clone(s.targets)})
+		}
+	}
+	for i := range s.commands {
+		if entry, uncounted := s.commands[i].leftOut(counted, s.targets); uncounted {
+			left = append(left, entry)
 		}
 	}
 	sortLeftOut(left)

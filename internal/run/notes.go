@@ -166,6 +166,9 @@ func (p *Prepared) leftOutNotes() []report.Note {
 	for i := range p.loads.outlines {
 		for j := range p.loads.outlines[i].leftOut {
 			left := &p.loads.outlines[i].leftOut[j]
+			if left.Reason == load.LeftOutUnlisted {
+				continue // its configuration's unlisted-command note names it
+			}
 			entry, at := p.notedAt(left.Dir)
 			note := report.Note{Kind: report.NoteKindUnreadEntry, Path: at, Message: leftOutMessage(left, entry)}
 			if !slices.Contains(notes, note) {

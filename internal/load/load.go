@@ -163,7 +163,10 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 	r.Unlisted, r.unlisted = unlistedDirs(l.unlisted), l.unlisted
 	left, files := r.leftOutPackages(l.loaded, l.unloaded)
 	compiled, counted := compiledFiles(&r, l.loaded)
-	r.settlement = settlement{left: left, files: files, candidates: l.candidates, targets: r.targetIDs(), compiled: compiled, counted: counted}
+	r.settlement = settlement{
+		left: left, files: files, candidates: l.candidates, commands: unlistedCommandsOf(top.root, l.unlisted),
+		targets: r.targetIDs(), compiled: compiled, counted: counted,
+	}
 	r.markUnanalysedConsumers(len(top.Unread) > 0 || len(r.Hidden) > 0)
 	return r, nil
 }
