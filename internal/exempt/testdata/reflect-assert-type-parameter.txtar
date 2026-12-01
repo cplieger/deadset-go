@@ -1,0 +1,47 @@
+Assertions on a field's value to an interface built from a type parameter: an
+interface literal naming it, and an interface declared inside the generic
+function. Each instantiation asserts what its type argument makes, so each field
+type's method is retained; idle is never handed to reflection.
+
+-- go.mod --
+module example.com/rtp
+
+go 1.27.1
+-- main.go --
+package main
+
+import "reflect"
+
+type lit struct{ n int }
+
+func (l lit) Get() int { return l.n }
+
+type local struct{ n int }
+
+func (l local) Get() int { return l.n }
+
+type holder struct {
+	L lit
+	C local
+}
+
+type idle struct{}
+
+func (idle) Unused() {}
+
+func viaLiteral[V any](v reflect.Value) V {
+	g, _ := v.Interface().(interface{ Get() V })
+	return g.Get()
+}
+
+func viaLocal[V any](v reflect.Value) V {
+	type getter interface{ Get() V }
+	g, _ := v.Interface().(getter)
+	return g.Get()
+}
+
+func main() {
+	h := reflect.ValueOf(holder{L: lit{1}, C: local{2}})
+	println(viaLiteral[int](h.Field(0)), viaLocal[int](h.Field(1)))
+	_ = idle{}
+}

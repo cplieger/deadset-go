@@ -1,0 +1,37 @@
+reflect.TypeAssert[T] taken as a value, T a type parameter, is the assertion of
+each type argument on a receiver the walk cannot follow, so every method of the
+field type is retained; idle is never handed to reflection.
+
+-- go.mod --
+module example.com/rtvp
+
+go 1.27.1
+-- main.go --
+package main
+
+import "reflect"
+
+type ranged interface{ Range() int }
+
+type held struct{ n int }
+
+func (h held) Range() int { return h.n }
+
+type holder struct{ H held }
+
+type idle struct{}
+
+func (idle) Unused() {}
+
+func viaValue[T any](v reflect.Value) (T, bool) {
+	assert := reflect.TypeAssert[T]
+	return assert(v)
+}
+
+func main() {
+	h := reflect.ValueOf(holder{H: held{3}})
+	if r, ok := viaValue[ranged](h.Field(0)); ok {
+		println(r.Range())
+	}
+	_ = idle{}
+}
