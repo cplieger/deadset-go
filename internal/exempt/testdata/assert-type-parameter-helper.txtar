@@ -1,6 +1,5 @@
-The program of the corpus fixture type-assertion-to-a-type-parameter:
-its instantiation reaches seq.Range only through the assertion; counter.Reset
-stays unretained.
+The program of the corpus fixture type-assertion-to-a-type-parameter: the helper
+asserts its type parameter, so every method of every type is retained.
 
 -- go.mod --
 module example.com/tpassert

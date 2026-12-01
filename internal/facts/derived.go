@@ -3,7 +3,6 @@ package facts
 import (
 	"go/token"
 	"go/types"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -205,10 +204,8 @@ func (d *derivable) declsKey() string {
 // value reaches K, through a site converting it to K or to an interface a chain of
 // sites leads from to K, converts to J, held by the assertion's declaration and by
 // every declaration holding a site it derives from. A derived site is a site of the
-// set, so the derivation runs until no site joins. An assertion to a type parameter
-// asserts what each instantiation binds it to ([conversionScan.instantiatedAssertions]).
+// set, so the derivation runs until no site joins.
 func (s *conversionScan) asserted() []Conversion {
-	s.assertions = s.instantiatedAssertions()
 	chains := NewChains(s.at.Fset, s.sites, func(i int) string { return strconv.Itoa(int(s.holders[i])) })
 	var queue []derivable
 	for i := range s.sites {
@@ -231,13 +228,13 @@ func (s *conversionScan) asserted() []Conversion {
 	run := derivation{
 		scan: s, chains: chains, names: names,
 		implements: make(map[implementsPair]bool), seen: make(map[string]bool), counts: make(map[string]int),
-		wholes: make(map[types.Type]*types.Interface),
 	}
 	for len(queue) > 0 {
 		e := queue[0]
 		queue = queue[1:]
 		for i := range s.assertions {
-			to := run.assertedOn(&e, i)
+			// One walk per file pairs a type and an assertion of two readings of a package.
+			to := chains.readings.For(e.from, interfaceOf(s.assertions[i].to))
 			if to.NumMethods() == 0 || !implementsOnce(run.implements, e.key, i, e.from, to) {
 				continue
 			}
@@ -252,116 +249,10 @@ type derivation struct {
 	scan       *conversionScan
 	chains     *Chains
 	implements map[implementsPair]bool
-	seen       map[string]bool                 // the derived sites kept, by type, interface and holders
-	counts     map[string]int                  // the derived sites kept, by type and interface
-	wholes     map[types.Type]*types.Interface // by the type itself, since two readings share an identity
+	seen       map[string]bool // the derived sites kept, by type, interface and holders
+	counts     map[string]int  // the derived sites kept, by type and interface
 	names      []string
 	derived    []Conversion
-}
-
-// assertedOn is the interface one assertion asserts on a value of e's type, stated
-// in e's reading: the type's whole method set for a whole assertion.
-func (r *derivation) assertedOn(e *derivable, assertion int) *types.Interface {
-	a := &r.scan.assertions[assertion]
-	if a.whole {
-		held, known := r.wholes[e.from]
-		if !known {
-			held = wholeMethodSet(e.from)
-			r.wholes[e.from] = held
-		}
-		return held
-	}
-	// One walk per file pairs a type and an assertion of two readings of a package.
-	return r.chains.readings.For(e.from, interfaceOf(a.to))
-}
-
-// wholeMethodSet is the interface of every method of t's method set.
-func wholeMethodSet(t types.Type) *types.Interface {
-	set := types.NewMethodSet(t)
-	methods := make([]*types.Func, 0, set.Len())
-	for sel := range set.Methods() {
-		if fn, isFunc := sel.Obj().(*types.Func); isFunc {
-			sig := fn.Signature()
-			methods = append(methods, types.NewFunc(fn.Pos(), fn.Pkg(), fn.Name(),
-				types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic())))
-		}
-	}
-	return types.NewInterfaceType(methods, nil).Complete()
-}
-
-// instantiatedAssertions is the scan's assertions with each one whose asserted type
-// is or mentions a type parameter replaced by one assertion per binding the
-// instantiations give its parameters, a binding that is no interface asserting
-// nothing. Where a parameter's bindings are not all known, or they combine past
-// maxDerived, the assertion is whole: any type the operand holds may be asserted, so
-// it fails closed by keeping the whole method set of each.
-func (s *conversionScan) instantiatedAssertions() []assertion {
-	expanded := make([]assertion, 0, len(s.assertions))
-	for _, a := range s.assertions {
-		params := TypeParamsIn(a.to)
-		if len(params) == 0 {
-			expanded = append(expanded, a)
-			continue
-		}
-		expanded = append(expanded, s.instantiated(a, params)...)
-	}
-	return expanded
-}
-
-// instantiated is one assertion whose asserted type mentions params, once per
-// binding, and whole where a binding is not known or substitution leaves a type
-// parameter behind, as in an interface a generic function declares, which no
-// instantiation restates.
-func (s *conversionScan) instantiated(a assertion, params []*types.TypeParam) []assertion {
-	bound, known := s.bindingsOf(params)
-	whole := a
-	whole.whole = true
-	if !known {
-		return []assertion{whole}
-	}
-	var held []assertion
-	for _, bind := range bound {
-		to := substituted(a.to, bind)
-		if len(TypeParamsIn(to)) > 0 {
-			return []assertion{whole}
-		}
-		if interfaceOf(to) != nil {
-			one := a
-			one.to = to
-			held = append(held, one)
-		}
-	}
-	return held
-}
-
-// bindingsOf is every combination of the bindings of params, each a binding of every
-// one of them, and false where a parameter's bindings are not all known or the
-// combinations number more than maxDerived.
-func (s *conversionScan) bindingsOf(params []*types.TypeParam) ([]func(*types.TypeParam) types.Type, bool) {
-	if s.instances == nil {
-		return nil, false
-	}
-	combinations := []map[*types.TypeParam]types.Type{{}}
-	for _, param := range params {
-		bound, known := s.instances.Bound(param, s.published)
-		if !known || len(bound)*len(combinations) > maxDerived {
-			return nil, false
-		}
-		var next []map[*types.TypeParam]types.Type
-		for _, held := range combinations {
-			for _, t := range bound {
-				one := maps.Clone(held)
-				one[param] = t
-				next = append(next, one)
-			}
-		}
-		combinations = next
-	}
-	binds := make([]func(*types.TypeParam) types.Type, len(combinations))
-	for i, held := range combinations {
-		binds[i] = func(p *types.TypeParam) types.Type { return held[p] }
-	}
-	return binds, true
 }
 
 // derive adds the sites one site of the set derives at one assertion, whose

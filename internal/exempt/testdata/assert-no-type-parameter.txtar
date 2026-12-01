@@ -1,0 +1,52 @@
+The program of the corpus fixture type-assertion-with-no-type-parameter-keeps-unasserted-methods-reported:
+no assertion names a type parameter, so seq.Range is retained and seq.Spare and
+counter.Reset are not.
+
+-- go.mod --
+module example.com/tpnone
+
+go 1.27.1
+-- main.go --
+// Command target reads values through assertions that name no type parameter.
+package main
+
+type ranged interface{ Range() int }
+
+type getter[V any] interface{ Get() V }
+
+// seq is the type the program converts to any.
+type seq struct{ n int }
+
+// Range is called through ranged.
+func (s seq) Range() int { return s.n }
+
+// Get is called through getter[int].
+func (s seq) Get() int { return s.n }
+
+// Spare is never called.
+func (s seq) Spare() int { return s.n }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func main() {
+	var x any = seq{n: 3}
+	if r, ok := x.(ranged); ok {
+		println(r.Range())
+	}
+	switch v := x.(type) {
+	case getter[int]:
+		println(v.Get())
+	}
+	type local interface{ Range() int }
+	if l, ok := x.(local); ok {
+		println(l.Range())
+	}
+	println(counter{n: 1}.count())
+}

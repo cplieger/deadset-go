@@ -1,6 +1,6 @@
 The program of the corpus fixture type-assertion-to-a-local-interface-of-a-type-parameter:
-an interface the helper declares mentions its type parameter, so the assertion keeps
-holder.Range; counter.Reset stays unretained.
+the helper asserts an interface it declares that mentions its type parameter, so every
+method of every type is retained, the generic holder.Extra and counter.Reset included.
 
 -- go.mod --
 module example.com/tplocal
@@ -18,6 +18,9 @@ func (h holder) Range() int { return h.n }
 
 // Hold completes the helper's interface for its type argument int.
 func (holder) Hold(int) {}
+
+// Extra is a generic method nothing calls.
+func (holder) Extra[U any](u U) U { return u }
 
 // counter is a type the program never converts to an interface.
 type counter struct{ n int }

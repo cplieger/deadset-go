@@ -34,6 +34,12 @@ func InterfaceSatisfactionDetector(in *Program) ([]Exemption, error) {
 		}
 	}
 
+	if a, found := typeParamAssertionOf(in); found {
+		if retained, err = retainEveryMethod(in, a, retained); err != nil {
+			return nil, err
+		}
+	}
+
 	slices.SortFunc(retained, byHeldSymbol)
 	return slices.CompactFunc(retained, sameExemption), nil
 }

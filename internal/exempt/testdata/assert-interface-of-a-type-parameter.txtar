@@ -1,6 +1,5 @@
 The program of the corpus fixture type-assertion-to-an-interface-of-a-type-parameter:
-its instantiation reaches seq.Range only through the assertion; counter.Reset
-stays unretained.
+the helper asserts getter[V], so every method of every type is retained.
 
 -- go.mod --
 module example.com/tpiface

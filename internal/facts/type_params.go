@@ -6,8 +6,9 @@ import (
 )
 
 // TypeParamsIn is every type parameter that appears anywhere in t, each once: t
-// itself, or one in a method signature, an element, a field, a type argument, or
-// the underlying type of a type declared inside a generic function.
+// itself, or one in a method signature, an embedded interface, an element, a field,
+// a type argument, or the underlying type of a type declared inside a generic
+// function.
 func TypeParamsIn(t types.Type) []*types.TypeParam {
 	var found []*types.TypeParam
 	seen := make(map[types.Type]bool)
@@ -41,6 +42,7 @@ func typeParts(t types.Type) []types.Type {
 		for m := range u.Methods() {
 			parts = append(parts, m.Type())
 		}
+		parts = slices.AppendSeq(parts, u.EmbeddedTypes())
 	case *types.Signature:
 		parts = append(parts, u.Params(), u.Results())
 	case *types.Tuple:

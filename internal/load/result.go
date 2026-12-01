@@ -312,6 +312,15 @@ func (c *Sources) Read(pkg *types.Package) (*Source, bool) {
 	return held.source, held.source != nil
 }
 
+// InModule reports whether the loaded package pkg belongs to a module, which a
+// package of the standard library does not.
+func (c *Sources) InModule(pkg *types.Package) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.byTypes[pkg]
+	return p != nil && p.Module != nil
+}
+
 // drop forgets every source c read, without waiting for a read in progress.
 func (c *Sources) drop() {
 	c.mu.Lock()

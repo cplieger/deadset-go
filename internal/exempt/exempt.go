@@ -289,11 +289,11 @@ func NewProgram(l *Loaded) (*Program, error) {
 		return nil, fmt.Errorf("%w: no file set", inventory.ErrIncompleteLoad)
 	}
 	p := &Program{Loaded: *l, sources: l.Result.Sources()}
-	p.allConversions = facts.Conversions(p.Resolve.Positions(), p.Result.Packages, p.Facts.Instantiations(), p.Options.PublishedAPI)
+	p.allConversions = facts.Conversions(p.Resolve.Positions(), p.Result.Packages)
 	p.conversions = concrete(p.allConversions)
 	p.programConversions = slices.Clone(p.conversions)
 	for _, consumer := range p.Result.Referencing() {
-		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), consumer.Packages, p.Facts.Instantiations(), p.Options.PublishedAPI))...)
+		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), consumer.Packages))...)
 	}
 	p.published = publishedConversions(p)
 	p.functions = programFunctions(p)
