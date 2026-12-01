@@ -1,0 +1,34 @@
+One main package declaring Generated and Other in a linux file and in a windows
+file, Generated called on linux alone and Other on windows alone, the windows
+Generated calling a helper nothing else calls. The test writes the edges document.
+
+-- go.mod --
+module example.com/perplatform
+
+go 1.27.0
+-- main.go --
+package main
+
+func main() { run() }
+-- run_linux.go --
+package main
+
+func run() { Generated() }
+-- run_windows.go --
+package main
+
+func run() { Other() }
+-- gen_linux.go --
+package main
+
+func Generated() {}
+
+func Other() {}
+-- gen_windows.go --
+package main
+
+func Generated() { helper() }
+
+func Other() {}
+
+func helper() {}

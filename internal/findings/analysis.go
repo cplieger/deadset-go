@@ -26,8 +26,9 @@ type pass struct {
 	components map[inventory.SymbolID]int // each member's component, by its place in the sweep's order
 	retained   map[inventory.SymbolID]bool
 	byRef      map[string]inventory.SymbolID
-	mains      map[string]bool     // by [pass.packageKey]
-	dirs       map[string][]string // each import path's target-relative package directories
+	shared     map[string][]inventory.SymbolID // every declaration of a reference two or more declare
+	mains      map[string]bool                 // by [pass.packageKey]
+	dirs       map[string][]string             // each import path's target-relative package directories
 	children   map[inventory.SymbolID][]inventory.SymbolID
 
 	// unlinked is every package no build links in any configuration that loads it,
@@ -98,6 +99,7 @@ func classesOf(in *Input) (*pass, error) {
 		components: make(map[inventory.SymbolID]int),
 		retained:   make(map[inventory.SymbolID]bool),
 		byRef:      make(map[string]inventory.SymbolID),
+		shared:     make(map[string][]inventory.SymbolID),
 		mains:      make(map[string]bool),
 		dirs:       make(map[string][]string),
 		children:   make(map[inventory.SymbolID][]inventory.SymbolID),
@@ -229,8 +231,9 @@ func (in *pass) component(id inventory.SymbolID) (c *liveness.Component, at int)
 
 // holdInventory keys every declaration of the matrix inventory by its identifier,
 // and by its reference for an edge or a part's subject, which names no identifier.
-// Two declarations share one reference where one is blank or both are init
-// functions, and the first of them answers for it.
+// Two declarations share one reference where one is blank, both are init functions
+// or each is another platform's; the first of them answers for it, and shared holds
+// them all.
 func (in *pass) holdInventory(merged *liveness.Merged) {
 	if merged == nil {
 		return
@@ -241,8 +244,14 @@ func (in *pass) holdInventory(merged *liveness.Merged) {
 		for _, parent := range symbol.Parents {
 			in.children[parent] = append(in.children[parent], symbol.ID)
 		}
-		if _, collides := in.byRef[symbol.Ref]; !collides {
+		first, collides := in.byRef[symbol.Ref]
+		switch {
+		case !collides:
 			in.byRef[symbol.Ref] = symbol.ID
+		case len(in.shared[symbol.Ref]) == 0:
+			in.shared[symbol.Ref] = []inventory.SymbolID{first, symbol.ID}
+		default:
+			in.shared[symbol.Ref] = append(in.shared[symbol.Ref], symbol.ID)
 		}
 	}
 }
