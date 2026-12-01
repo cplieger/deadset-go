@@ -150,9 +150,9 @@ func (in *Instantiations) Args(key inventory.Offset) []types.Type { return in.ar
 // Bound is every type with no type parameter in it that param stands for in an
 // instantiation the packages hold, through the type parameters it is passed on to
 // as a type argument, and false where it has none, where one of its type arguments
-// is built from a type parameter, whose bindings that type is not, or where an
-// outside program can instantiate one of them.
-func (in *Instantiations) Bound(param *types.TypeParam) ([]types.Type, bool) {
+// is built from a type parameter, whose bindings that type is not, or, in a library
+// (published), where an outside program can instantiate one of them.
+func (in *Instantiations) Bound(param *types.TypeParam, published bool) ([]types.Type, bool) {
 	var found []types.Type
 	seen := make(map[inventory.Offset]bool)
 	stack := []*types.TypeParam{param}
@@ -162,7 +162,7 @@ func (in *Instantiations) Bound(param *types.TypeParam) ([]types.Type, bool) {
 		if seen[key] {
 			continue
 		}
-		if in.outside[key] {
+		if published && in.outside[key] {
 			return nil, false
 		}
 		seen[key] = true

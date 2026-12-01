@@ -231,6 +231,7 @@ func (s *conversionScan) asserted() []Conversion {
 	run := derivation{
 		scan: s, chains: chains, names: names,
 		implements: make(map[implementsPair]bool), seen: make(map[string]bool), counts: make(map[string]int),
+		wholes: make(map[types.Type]*types.Interface),
 	}
 	for len(queue) > 0 {
 		e := queue[0]
@@ -251,8 +252,9 @@ type derivation struct {
 	scan       *conversionScan
 	chains     *Chains
 	implements map[implementsPair]bool
-	seen       map[string]bool // the derived sites kept, by type, interface and holders
-	counts     map[string]int  // the derived sites kept, by type and interface
+	seen       map[string]bool                 // the derived sites kept, by type, interface and holders
+	counts     map[string]int                  // the derived sites kept, by type and interface
+	wholes     map[types.Type]*types.Interface // by the type itself, since two readings share an identity
 	names      []string
 	derived    []Conversion
 }
@@ -262,7 +264,12 @@ type derivation struct {
 func (r *derivation) assertedOn(e *derivable, assertion int) *types.Interface {
 	a := &r.scan.assertions[assertion]
 	if a.whole {
-		return wholeMethodSet(e.from)
+		held, known := r.wholes[e.from]
+		if !known {
+			held = wholeMethodSet(e.from)
+			r.wholes[e.from] = held
+		}
+		return held
 	}
 	// One walk per file pairs a type and an assertion of two readings of a package.
 	return r.chains.readings.For(e.from, interfaceOf(a.to))
@@ -296,21 +303,35 @@ func (s *conversionScan) instantiatedAssertions() []assertion {
 			expanded = append(expanded, a)
 			continue
 		}
-		bound, known := s.bindingsOf(params)
-		if !known {
-			a.whole = true
-			expanded = append(expanded, a)
-			continue
-		}
-		for _, bind := range bound {
-			if to := substituted(a.to, bind); interfaceOf(to) != nil {
-				one := a
-				one.to = to
-				expanded = append(expanded, one)
-			}
-		}
+		expanded = append(expanded, s.instantiated(a, params)...)
 	}
 	return expanded
+}
+
+// instantiated is one assertion whose asserted type mentions params, once per
+// binding, and whole where a binding is not known or substitution leaves a type
+// parameter behind, as in an interface a generic function declares, which no
+// instantiation restates.
+func (s *conversionScan) instantiated(a assertion, params []*types.TypeParam) []assertion {
+	bound, known := s.bindingsOf(params)
+	whole := a
+	whole.whole = true
+	if !known {
+		return []assertion{whole}
+	}
+	var held []assertion
+	for _, bind := range bound {
+		to := substituted(a.to, bind)
+		if len(TypeParamsIn(to)) > 0 {
+			return []assertion{whole}
+		}
+		if interfaceOf(to) != nil {
+			one := a
+			one.to = to
+			held = append(held, one)
+		}
+	}
+	return held
 }
 
 // bindingsOf is every combination of the bindings of params, each a binding of every
@@ -322,7 +343,7 @@ func (s *conversionScan) bindingsOf(params []*types.TypeParam) ([]func(*types.Ty
 	}
 	combinations := []map[*types.TypeParam]types.Type{{}}
 	for _, param := range params {
-		bound, known := s.instances.Bound(param)
+		bound, known := s.instances.Bound(param, s.published)
 		if !known || len(bound)*len(combinations) > maxDerived {
 			return nil, false
 		}

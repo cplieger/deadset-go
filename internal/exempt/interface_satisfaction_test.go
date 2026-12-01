@@ -753,7 +753,8 @@ func TestTheLocalizerStatesNoInterfaceVariadicInWhatTheLoadedProgramLacks(t *tes
 }
 
 // The programs of the corpus fixtures on a plain generic assertion helper: x.(T), a
-// type switch case T, and x.(getter[V]) assert what each instantiation makes, so the
+// type switch case T, x.(getter[V]) and an interface the helper declares assert what
+// each instantiation makes, so the
 // method the instantiation reaches is retained and a method of a type the program
 // never converts to an interface is not.
 func TestAnAssertionToATypeParameterRetainsWhatItsInstantiationReaches(t *testing.T) {
@@ -762,6 +763,7 @@ func TestAnAssertionToATypeParameterRetainsWhatItsInstantiationReaches(t *testin
 		{"assert-type-parameter-helper.txtar", "tpassert", "seq.Range"},
 		{"switch-type-parameter-helper.txtar", "tpswitch", "seq.Range"},
 		{"assert-interface-of-a-type-parameter.txtar", "tpiface", "cell.Get"},
+		{"assert-local-interface-of-a-type-parameter.txtar", "tplocal", "holder.Range"},
 	} {
 		t.Run(tc.archive, func(t *testing.T) {
 			t.Parallel()
@@ -791,12 +793,12 @@ func TestAnAssertionToATypeParameterFollowsItsBindingsThroughAnotherGeneric(t *t
 	}
 }
 
-// An assertion to a type parameter of a published generic, which an outside program
-// instantiates as it likes, may assert any interface, so it keeps the whole method
-// set of each type reaching its operand.
+// In a library, an assertion to a type parameter of a published generic, which an
+// outside program instantiates as it likes, may assert any interface, so it keeps the
+// whole method set of each type reaching its operand.
 func TestAnAssertionToAnUnboundTypeParameterKeepsEveryMethodOfWhatReachesIt(t *testing.T) {
 	t.Parallel()
-	got := retainedRefs(t, analysisOf(t, "assert-type-parameter-unbound.txtar", Options{}), vocab.InterfaceSatisfaction)
+	got := retainedRefs(t, analysisOf(t, "assert-type-parameter-unbound.txtar", Options{PublishedAPI: true}), vocab.InterfaceSatisfaction)
 	for _, want := range []string{"go://example.com/tpopen#loose.Free", "go://example.com/tpopen#loose.Other"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want %s among them", got, want)
@@ -804,5 +806,18 @@ func TestAnAssertionToAnUnboundTypeParameterKeepsEveryMethodOfWhatReachesIt(t *t
 	}
 	if slices.Contains(got, "go://example.com/tpopen#counter.Reset") {
 		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want no counter.Reset: counter never reaches an interface", got)
+	}
+}
+
+// Outside a library no outside program instantiates the generic, so the assertion
+// asserts only what the program's own instantiation binds.
+func TestAnAssertionToATypeParameterOutsideALibraryAssertsItsOwnBindings(t *testing.T) {
+	t.Parallel()
+	got := retainedRefs(t, analysisOf(t, "assert-type-parameter-unbound.txtar", Options{}), vocab.InterfaceSatisfaction)
+	if !slices.Contains(got, "go://example.com/tpopen#loose.Free") {
+		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want loose.Free among them", got)
+	}
+	if slices.Contains(got, "go://example.com/tpopen#loose.Other") {
+		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want no loose.Other: freer does not declare it", got)
 	}
 }

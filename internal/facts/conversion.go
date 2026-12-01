@@ -43,9 +43,11 @@ type Conversion struct {
 // A type assertion takes a value out of an interface, so it is no site itself; a
 // concrete type whose value reaches the operand's interface and that implements the
 // asserted one reaches the asserted interface there ([conversionScan.asserted]). An
-// assertion to a type parameter asserts what bound makes it in each instantiation.
-func Conversions(at *inventory.Positions, pkgs []*packages.Package, bound *Instantiations) []Conversion {
-	s := &conversionScan{at: at, instances: bound}
+// assertion to a type parameter asserts what bound makes it in each instantiation;
+// published states that the target is a library, whose exported generics an outside
+// program instantiates as it likes.
+func Conversions(at *inventory.Positions, pkgs []*packages.Package, bound *Instantiations, published bool) []Conversion {
+	s := &conversionScan{at: at, instances: bound, published: published}
 	for p, f := range inventory.Sources(pkgs, at.Fset) {
 		s.info = p.TypesInfo
 		s.walk(f)
@@ -74,6 +76,7 @@ type conversionScan struct {
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
 	assertions []assertion
 	holder     token.Pos
+	published  bool
 }
 
 // walk visits one file a top-level declaration, or a specification of a group, at
