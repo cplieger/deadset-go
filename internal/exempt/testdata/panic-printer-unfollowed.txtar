@@ -1,0 +1,36 @@
+One package that panics again with an interface-typed value a helper returns,
+so the type the panic carries is not followed, beside a type the package never
+converts to an interface. The class retains the Error and String methods of
+every type converted to an interface, here the wrapped value's, and not the
+note's.
+
+-- go.mod --
+module example.com/unfollowed
+
+go 1.27.1
+-- unfollowed.go --
+package unfollowed
+
+import "fmt"
+
+type wrapped struct{ v any }
+
+func (w wrapped) Error() string { return fmt.Sprint(w.v) }
+
+type note struct{ size int }
+
+func (n note) Error() string { return fmt.Sprint(n.size) }
+
+func wrap(v any) any { return wrapped{v: v} }
+
+func Run(fn func()) {
+	defer func() {
+		if v := recover(); v != nil {
+			x := wrap(v)
+			panic(x)
+		}
+	}()
+	fn()
+}
+
+func Size() int { return note{size: 3}.size }

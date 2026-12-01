@@ -7,8 +7,8 @@
   },
   "result": "pass",
   "totals": {
-    "fixtures": 272,
-    "pass": 270,
+    "fixtures": 278,
+    "pass": 276,
     "gap": 0,
     "fail": 0,
     "pending": 2
@@ -2429,6 +2429,70 @@
       "unexpected": []
     },
     {
+      "fixture": "encoding-reflection-interface-assertion-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-an-interface-of-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "cell.Get",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        },
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "encoding-reflection-interface-conversion-set",
       "result": "pass",
       "expectations": [
@@ -3893,6 +3957,38 @@
       "fixture": "encoding-reflection-type-assert-on-a-field",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-type-assert-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "seq.Range",
           "result": "pass",
@@ -11845,6 +11941,114 @@
             "retained_by": [
               "interface-satisfaction"
             ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "panic-printer-error-method",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "Fault.Error",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "PanicError.Error",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "format-verb-contract"
+            ]
+          }
+        },
+        {
+          "symbol": "PanicError.Value",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "panic-printer-interface-argument",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "note.Error",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "wrapped.Error",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "format-verb-contract"
+            ]
+          }
+        },
+        {
+          "symbol": "wrapped.v",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "panic-printer-string-method",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "code.String",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "format-verb-contract"
+            ]
+          }
+        },
+        {
+          "symbol": "label.String",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "format-verb-contract"
+            ]
+          }
+        },
+        {
+          "symbol": "label.name",
+          "result": "pass",
+          "actual": {
+            "report": "none"
           }
         }
       ],

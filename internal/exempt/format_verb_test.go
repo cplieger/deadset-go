@@ -302,3 +302,33 @@ func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 		})
 	}
 }
+
+// The runtime's panic printer calls Error, or else String, on what panic is handed:
+// a value of the type or a pointer to it keeps the type's method, and an argument of
+// an interface type keeps those of every type converted to an interface.
+func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		archive string
+		want    []string
+	}{
+		{
+			archive: "panic-printer-direct.txtar",
+			want: slices.Concat(qualify("example.com/panics", "PanicError", "Error"),
+				qualify("example.com/panics", "code", "String"), qualify("example.com/panics", "label", "String")),
+		},
+		{archive: "panic-printer-unfollowed.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
+		{
+			archive: "panic-printer-type-argument.txtar",
+			want:    slices.Concat(qualify("example.com/typeargs", "code", "String"), qualify("example.com/typeargs", "mark", "String")),
+		},
+	} {
+		t.Run(test.archive, func(t *testing.T) {
+			t.Parallel()
+			want := slices.Sorted(slices.Values(test.want))
+			if got := retainedRefs(t, analysisOf(t, test.archive, Options{}), vocab.FormatVerbContract); !slices.Equal(got, want) {
+				t.Errorf("FormatVerbContractDetector(%s) retained\n%v\nwant\n%v", test.archive, got, want)
+			}
+		})
+	}
+}

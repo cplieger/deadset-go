@@ -1,0 +1,36 @@
+One package that panics with a value of a type parameter, and one that panics
+with what a generic function converts to an interface, each instantiated with a
+type whose String method no production code calls, beside a type no
+instantiation or conversion names. The class retains the two String methods and
+not the third.
+
+-- go.mod --
+module example.com/typeargs
+
+go 1.27.1
+-- typeargs.go --
+package typeargs
+
+import "strconv"
+
+type code int
+
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+type mark int
+
+func (m mark) String() string { return "mark " + strconv.Itoa(int(m)) }
+
+type quiet int
+
+func (q quiet) String() string { return "quiet " + strconv.Itoa(int(q)) }
+
+func fail[T ~int](v T) { panic(v) }
+
+func box[T any](v T) any { return v }
+
+func Fail() { fail(code(2)) }
+
+func Box() { panic(box(mark(3))) }
+
+func Quiet() int { return int(quiet(1)) }

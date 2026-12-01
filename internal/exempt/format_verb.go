@@ -111,6 +111,7 @@ func FormatVerbContractDetector(in *Program) ([]Exemption, error) {
 	if err := f.walkCalls(); err != nil {
 		return nil, err
 	}
+	f.keepUnfollowedPanics()
 	return f.kept.exemptions(), nil
 }
 
@@ -119,6 +120,145 @@ type formatFlow struct {
 	kept     *retention
 	sites    *declarationSites
 	wrappers printWrappers
+
+	// unfollowed is every panic site whose argument has an interface or
+	// type-parameter type (whose underlying type is its constraint), which
+	// [formatFlow.keepUnfollowedPanics] answers.
+	unfollowed []unfollowedPanic
+}
+
+// unfollowedPanic is one panic site whose argument's dynamic type is not followed,
+// and the interface that argument's static type is.
+type unfollowedPanic struct {
+	iface *types.Interface
+	site  evidence
+}
+
+// panicDetail is the detail of a method the runtime's panic printer calls.
+const panicDetail = "formatted by the runtime's panic printer"
+
+// panicked records what one call of the builtin panic hands the runtime's panic
+// printer, which calls Error on a value implementing error and otherwise String
+// on a fmt.Stringer (preprintpanics in go1.27.4 src/runtime/panic.go). A value of
+// a type T or *T keeps T's two methods, with no walk beneath T.
+func (f *formatFlow) panicked(info *types.Info, call *ast.CallExpr) error {
+	b, isBuiltin := info.Uses[calledIdent(call.Fun)].(*types.Builtin)
+	if !isBuiltin || b.Name() != "panic" || len(call.Args) != 1 {
+		return nil
+	}
+	t := info.TypeOf(call.Args[0])
+	if t == nil {
+		return nil
+	}
+	site, err := f.kept.site(call.Args[0].Pos())
+	if err != nil {
+		return err
+	}
+	if iface, isInterface := t.Underlying().(*types.Interface); isInterface {
+		f.unfollowed = append(f.unfollowed, unfollowedPanic{iface: iface, site: site})
+		return nil
+	}
+	if named := panickedType(t); named != nil {
+		f.keepPrinting(named, &site, panicDetail)
+	}
+	return nil
+}
+
+// panickedType is the defined type T of a panic value of type T or *T, or nil.
+func panickedType(t types.Type) *types.Named {
+	t = types.Unalias(t)
+	if pointer, isPointer := t.(*types.Pointer); isPointer {
+		t = types.Unalias(pointer.Elem())
+	}
+	named, _ := t.(*types.Named)
+	return named
+}
+
+// keepUnfollowedPanics keeps, where a panic argument's dynamic type is not
+// followed, the Error and String methods of every [formatFlow.panicCandidates]
+// type whose method set has a method of each name the
+// argument's interface declares, at the first such site in production code, else
+// the first. Matching by name keeps a superset across consumers' type readings.
+func (f *formatFlow) keepUnfollowedPanics() {
+	sites := slices.Clone(f.unfollowed)
+	slices.SortStableFunc(sites, func(a, b unfollowedPanic) int {
+		switch {
+		case a.site.testCode() == b.site.testCode():
+			return 0
+		case b.site.testCode():
+			return -1
+		default:
+			return 1
+		}
+	})
+	for _, from := range f.panicCandidates() {
+		named := panickedType(from)
+		if named == nil {
+			continue
+		}
+		for _, name := range []string{errorMethod, stringMethod} {
+			for j := range sites {
+				if sites[j].admits(from) && sites[j].asks(name) {
+					keepPrintingMethods(f.kept, named, &sites[j].site, panicDetail+" from an argument whose type is not followed", name)
+					break
+				}
+			}
+		}
+	}
+}
+
+// panicCandidates is every concrete type the program converts to an interface,
+// and every type argument of an instantiation, whose value a generic function may
+// convert or hand to panic with no conversion site of its own.
+func (f *formatFlow) panicCandidates() []types.Type {
+	in := f.kept.in
+	var held []types.Type
+	for i := range in.programConversions {
+		held = append(held, in.programConversions[i].From)
+	}
+	pkgs := slices.Clone(in.Facts.Packages())
+	for _, consumer := range in.Result.Referencing() {
+		pkgs = append(pkgs, consumer.Packages...)
+	}
+	for _, p := range pkgs {
+		if p.TypesInfo == nil {
+			continue
+		}
+		for _, inst := range p.TypesInfo.Instances {
+			for arg := range inst.TypeArgs.Types() {
+				if !types.IsInterface(arg) {
+					held = append(held, arg)
+				}
+			}
+		}
+	}
+	return held
+}
+
+// admits reports whether a value of type from may be the panic argument: its method
+// set has a method of every name the argument's interface declares.
+func (p *unfollowedPanic) admits(from types.Type) bool {
+	set := types.NewMethodSet(from)
+	for m := range p.iface.Methods() {
+		if set.Lookup(m.Pkg(), m.Name()) == nil && set.Lookup(nil, m.Name()) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// asks reports whether the printer may call the named method on the argument: a
+// value of an interface declaring Error() string is always printed by its Error.
+func (p *unfollowedPanic) asks(name string) bool {
+	if name != stringMethod {
+		return true
+	}
+	for m := range p.iface.Methods() {
+		if m.Name() == errorMethod && printsAs(m) {
+			return false
+		}
+	}
+	return true
 }
 
 // walkCalls records every value a formatting call asks for a string.
@@ -141,6 +281,9 @@ func (f *formatFlow) walkFile(info *types.Info, file *ast.File) error {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || failed != nil {
 			return failed == nil
+		}
+		if failed = f.panicked(info, call); failed != nil {
+			return false
 		}
 		callees, _ := f.kept.in.callees(info, call)
 		for _, callee := range callees {
