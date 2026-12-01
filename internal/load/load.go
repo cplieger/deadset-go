@@ -609,12 +609,12 @@ func withoutUnlistedCommands(pkgs []*packages.Package) (kept, unlisted []*packag
 func unlistedDirs(unlisted []*packages.Package) []string {
 	var dirs []string
 	for _, p := range unlisted {
-		if p.ForTest == "" {
+		if p.ForTest == "" && !scope.Listed(dirs, p.Dir) {
 			dirs = append(dirs, p.Dir)
 		}
 	}
-	slices.Sort(dirs)
-	return slices.Compact(dirs)
+	slices.SortFunc(dirs, scope.Order)
+	return dirs
 }
 
 // linkRefusal reports whether e is the toolchain's refusal to link a binary
