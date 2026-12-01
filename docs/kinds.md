@@ -199,9 +199,11 @@ A method that matches a method of an exported interface declared outside the tar
 
 A declared cross-language edge counts as a reference from outside the symbol's own package. So a narrowing finding on a symbol an edge names is published as a pending evaluation rather than as a finding, as [How the analysis decides](analysis.md#cross-language-edges) describes.
 
+An entry of `roots.patterns` that matches a declaration counts as a reference from outside the module, because it names a declaration that code the run does not load uses. So the rooted declaration is not narrowed, and neither is a type its exported fields, methods or signature name.
+
 ### DS1501 unnecessary-export
 
-An exported declaration whose every reference is inside the package that declares it. The finding names the narrower visibility those references support, which is the file where every reference is in the declaring file, and the package otherwise. A type in a parameter or result of an exported function or method stays unreported while code outside the package references that function or method.
+An exported declaration whose every reference is inside the package that declares it. The finding names the narrower visibility those references support, which is the file where every reference is in the declaring file, and the package otherwise. A type code outside the package reaches through the package's exported declarations stays unreported: one a parameter or result of an exported function or method names, or an exported field or member of an exported type, while code outside the package references that declaration. The reach passes on through every type the reached type's exported fields name, through pointers, slices, arrays, maps, channels and type arguments.
 
 ### DS1502 unnecessary-exposure
 

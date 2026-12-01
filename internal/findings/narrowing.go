@@ -54,7 +54,9 @@ type narrowing struct {
 // interface the target uses as a type, a method an outside interface fixes
 // ([readFixed]), and a root a driver finds by its exported name ([driverNamed]). A
 // declared cross-language edge is a reference from outside, and its narrowing
-// finding becomes the edge's pending evaluation.
+// finding becomes the edge's pending evaluation. A configured root is a reference
+// from outside too ([configuredRoot]), so the types its exported fields, members and
+// signature name are exposed through it.
 func newNarrowing(in *pass) *narrowing {
 	n := &narrowing{
 		in:           in,
@@ -74,13 +76,17 @@ func newNarrowing(in *pass) *narrowing {
 	for id := range in.writeOnly {
 		n.unnarrowable[id] = true
 	}
-	for i := range in.Merged.Roots {
-		if root := &in.Merged.Roots[i]; driverNamed(root.Kind) {
-			n.unnarrowable[root.ID] = true
-		}
-	}
 	for i := range in.Merged.References {
 		n.widen(&in.Merged.References[i])
+	}
+	for i := range in.Merged.Roots {
+		root := &in.Merged.Roots[i]
+		if driverNamed(root.Kind) {
+			n.unnarrowable[root.ID] = true
+		}
+		if configuredRoot(root.Kind) {
+			n.reach[root.ID] = scopeOutside
+		}
 	}
 	n.exposed = exposureOf(in.carriers, n.reach)
 	for id := range in.satisfying {
@@ -95,6 +101,13 @@ func newNarrowing(in *pass) *narrowing {
 // methods, and go-fuzz's entry points.
 func driverNamed(kind roots.RootKind) bool {
 	return kind == roots.RootTest || kind == roots.RootFuzz
+}
+
+// configuredRoot reports whether a root of kind is an entry of roots.patterns, which
+// names a declaration code outside the analysis uses: the maintainer roots what no
+// reference of the run shows, so it reaches outside the module.
+func configuredRoot(kind roots.RootKind) bool {
+	return kind == roots.RootConfigured || kind == roots.RootPattern
 }
 
 // widen folds one reference into the spread of the declaration it names.
