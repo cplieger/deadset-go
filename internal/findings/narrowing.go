@@ -88,6 +88,7 @@ func newNarrowing(in *pass) *narrowing {
 			n.reach[root.ID] = scopeOutside
 		}
 	}
+	n.widenRootedMethods()
 	n.exposed = exposureOf(in.carriers, n.reach)
 	for id := range in.satisfying {
 		n.unnarrowable[id] = true
@@ -108,6 +109,30 @@ func driverNamed(kind roots.RootKind) bool {
 // reference of the run shows, so it reaches outside the module.
 func configuredRoot(kind roots.RootKind) bool {
 	return kind == roots.RootConfigured || kind == roots.RootPattern
+}
+
+// widenRootedMethods widens to outside the module every exported method of a type a
+// configured root names: the code that holds the type's values can call them, so the
+// types their signatures name are exposed through them as well.
+func (n *narrowing) widenRootedMethods() {
+	rooted := make(map[inventory.SymbolID]bool)
+	for i := range n.in.Merged.Roots {
+		if root := &n.in.Merged.Roots[i]; configuredRoot(root.Kind) {
+			rooted[root.ID] = true
+		}
+	}
+	if len(rooted) == 0 {
+		return
+	}
+	for i := range n.in.Merged.Symbols {
+		symbol := &n.in.Merged.Symbols[i]
+		if symbol.Kind != inventory.KindMethod || !symbol.Exported {
+			continue
+		}
+		if slices.ContainsFunc(symbol.Parents, func(id inventory.SymbolID) bool { return rooted[id] }) {
+			n.reach[symbol.ID] = scopeOutside
+		}
+	}
 }
 
 // widen folds one reference into the spread of the declaration it names.
