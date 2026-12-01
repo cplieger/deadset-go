@@ -31,10 +31,10 @@ func drawnAtoms(t *rapid.T) atomSet {
 
 // TestDerivationNeverEnumeratesCombinations is property dead-code-suite/P11-derivation:
 // the matrix one atom set derives holds at most the host plus one configuration
-// per atom, never their product; every atom a load lists a platform of is
-// carried by a configuration of its own axis; every derived configuration names a
-// platform a load lists and an identifier no other configuration shares; and the
-// host comes first.
+// per atom, never their product; every atom the toolchain still builds for is
+// carried by a configuration of its own axis; every configuration names a
+// platform the toolchain builds and an identifier no other configuration shares;
+// and the host comes first.
 func TestDerivationNeverEnumeratesCombinations(t *testing.T) {
 	t.Parallel()
 
@@ -57,8 +57,8 @@ func TestDerivationNeverEnumeratesCombinations(t *testing.T) {
 				t.Fatalf("configurationsOf(%+v) derived %q twice", atoms, c.ID)
 			}
 			ids[c.ID] = true
-			if c.ID != host.ID && !buildconstraint.ListsWithCgoDisabled(c.OS, c.Arch) {
-				t.Fatalf("configurationsOf(%+v) derived %q, which names the pair %s/%s a load does not list",
+			if !slices.Contains(buildconstraint.ArchitecturesOf(c.OS), c.Arch) {
+				t.Fatalf("configurationsOf(%+v) derived %q, which names the pair %s/%s the toolchain does not build",
 					atoms, c.ID, c.OS, c.Arch)
 			}
 			if len(c.Tags) > 1 {
@@ -68,12 +68,12 @@ func TestDerivationNeverEnumeratesCombinations(t *testing.T) {
 		}
 
 		for _, system := range atoms.OS {
-			if _, built := partner(listedArchitectures(system), host.Arch); built && !carried(configurations, system, "") {
+			if _, built := partner(buildconstraint.ArchitecturesOf(system), host.Arch); built && !carried(configurations, system, "") {
 				t.Fatalf("configurationsOf(%+v) derived no configuration for the operating system %q", atoms, system)
 			}
 		}
 		for _, arch := range atoms.Arch {
-			if _, built := partner(listedSystems(arch), host.OS); built && !carried(configurations, "", arch) {
+			if _, built := partner(buildconstraint.SystemsOf(arch), host.OS); built && !carried(configurations, "", arch) {
 				t.Fatalf("configurationsOf(%+v) derived no configuration for the architecture %q", atoms, arch)
 			}
 		}

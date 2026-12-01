@@ -419,23 +419,48 @@ func TestLoadSelectsTheFileAConfiguredTagNames(t *testing.T) {
 	}
 }
 
-func TestLoadListsTheTestsOfAPlatformWhoseDefaultBinaryNeedsAnExternalLinker(t *testing.T) {
+// TestLoadListsTheTestsOfAPlatformWhoseBinariesNeedAnExternalLinker loads a tested
+// package on every platform the toolchain refuses to link a test binary for with
+// cgo disabled: ios/amd64 under the default build mode, whose default binary is
+// position-independent and only an external linker makes, and the platforms that
+// link only externally whatever the mode. A load links nothing.
+func TestLoadListsTheTestsOfAPlatformWhoseBinariesNeedAnExternalLinker(t *testing.T) {
 	stableToolchain(t)
-	// ios/amd64 builds a position-independent binary by default, which only an
-	// external linker makes, and that needs cgo.
-	c := Configuration{ID: "ios-amd64", OS: "ios", Arch: "amd64", Origin: Derived}
-
-	got, err := loadScope(t.Context(), fixtureScope(t, "clean"), c)
-	if err != nil {
-		t.Fatalf("Load(testdata/clean, %s) = _, %v, want no error", c.ID, err)
-	}
 	want := []string{
 		"example.com/clean",
 		"example.com/clean [example.com/clean.test]",
 		"example.com/clean_test [example.com/clean.test]",
 	}
-	if ids := packageIDs(got); !slices.Equal(ids, want) {
-		t.Errorf("Load(testdata/clean, %s) package ids = %v, want %v", c.ID, ids, want)
+	for _, platform := range [][2]string{{"ios", "amd64"}, {"ios", "arm64"}, {"android", "386"}, {"android", "amd64"}, {"android", "arm"}} {
+		c := Configuration{ID: platform[0] + "-" + platform[1], OS: platform[0], Arch: platform[1], Origin: Derived}
+		got, err := loadScope(t.Context(), fixtureScope(t, "clean"), c)
+		if err != nil {
+			t.Errorf("Load(testdata/clean, %s) = _, %v, want no error", c.ID, err)
+			continue
+		}
+		if ids := packageIDs(got); !slices.Equal(ids, want) {
+			t.Errorf("Load(testdata/clean, %s) package ids = %v, want %v", c.ID, ids, want)
+		}
+	}
+}
+
+// TestLoadLeavesUnreadACommandOfAPlatformThatLinksOnlyExternally holds what the
+// load does with a command the toolchain refuses to link: it lists none of the
+// command's imports then, so the load reads nothing of it, names its directory and
+// fails nothing.
+func TestLoadLeavesUnreadACommandOfAPlatformThatLinksOnlyExternally(t *testing.T) {
+	stableToolchain(t)
+	c := Configuration{ID: "android-amd64", OS: "android", Arch: "amd64", Origin: Declared}
+
+	got, err := loadScope(t.Context(), fixtureScope(t, "command"), c)
+	if err != nil {
+		t.Fatalf("Load(testdata/command, %s) = _, %v, want no error", c.ID, err)
+	}
+	if ids := packageIDs(got); len(ids) != 0 {
+		t.Errorf("Load(testdata/command, %s) package ids = %v, want none", c.ID, ids)
+	}
+	if len(got.Unlisted) != 1 || filepath.Base(got.Unlisted[0]) != "command" {
+		t.Errorf("Load(testdata/command, %s).Unlisted = %v, want the command's directory", c.ID, got.Unlisted)
 	}
 }
 

@@ -22,8 +22,8 @@ func newReadFiles() readFiles {
 }
 
 // compiledFiles is the read set and the counted set of one configuration. The
-// read set is every Go file a package of the graphs of r's loads and of loaded
-// compiles. The counted set is every Go file of a package whose references a
+// read set is every Go file a package of the graphs of r's loads, of loaded and of
+// the commands r leaves unread ([Result.Unlisted]) compiles. The counted set is every Go file of a package whose references a
 // stage counts ([Result.counting]). A package's GoFiles holds the go command's
 // GoFiles and CgoFiles, and a test variant's its TestGoFiles or XTestGoFiles too,
 // so these are the four lists the go command compiles. Each directory's identity
@@ -32,7 +32,7 @@ func compiledFiles(r *Result, loaded []*packages.Package) (read, counted readFil
 	read, counted = newReadFiles(), newReadFiles()
 	ids := make(dirIDs)
 	counting := r.counting()
-	packages.Visit(slices.Concat(counting, loaded), nil, func(p *packages.Package) {
+	packages.Visit(slices.Concat(counting, loaded, r.unlisted), nil, func(p *packages.Package) {
 		for _, file := range p.GoFiles {
 			if id := ids.of(file); id != nil {
 				read.addCompiled(*id, file)

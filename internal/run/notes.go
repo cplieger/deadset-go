@@ -13,13 +13,14 @@ import (
 )
 
 // notes is every hint the run has about its setup: one module-not-loaded note per
-// module some configuration dropped, and, for an application that declares no
+// module some configuration dropped, one unlisted-command note per configuration
+// that leaves a command unread, and, for an application that declares no
 // consumers, one published-package note per published package that no other
 // package of the target, program, [load.Result.Nested] consumer or left-out package
 // imports under any configuration. A library's packages are its published API already, and a run
 // that declares consumers has named the outside programs.
 func (l *Loaded) notes() ([]report.Note, error) {
-	notes := l.droppedNotes()
+	notes := append(l.droppedNotes(), l.unlistedNotes()...)
 	if l.req.Config.Target.Kind != report.TargetKindApplication || len(l.Declared) > 0 {
 		return notes, nil
 	}
@@ -53,6 +54,31 @@ func (l *Loaded) notes() ([]report.Note, error) {
 		})
 	}
 	return notes, nil
+}
+
+// unlistedNotes is one note per configuration whose toolchain refused to list a
+// command a loaded module holds, naming each one's directory ([load.Result.Unlisted]).
+func (l *Loaded) unlistedNotes() []report.Note {
+	var notes []report.Note
+	for i := range l.loads.outlines {
+		unlisted := l.loads.outlines[i].unlisted
+		if len(unlisted) == 0 {
+			continue
+		}
+		dirs := make([]string, len(unlisted))
+		for j, dir := range unlisted {
+			dirs[j] = l.Topology.Rel(dir)
+		}
+		c := &l.loads.configurations[i]
+		notes = append(notes, report.Note{
+			Kind: report.NoteKindUnlistedCommand,
+			Path: ".",
+			Message: "configuration " + c.ID + " does not read the command in " + strings.Join(dirs, ", the command in ") +
+				": the toolchain links a binary of " + c.OS + "/" + c.Arch + " only through an external linker, which needs cgo, " +
+				"so it lists none of the command's imports, and a declaration only configurations that leave a command unread declare is possible",
+		})
+	}
+	return notes
 }
 
 // droppedNotes is one note per module directory some configuration dropped,

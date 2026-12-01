@@ -198,10 +198,9 @@ func atomsOf(files []constraint.Expr) atomSet {
 
 // configurationsOf returns the matrix one atom set and one host imply: the host,
 // then one configuration per atom of each axis, deduplicated by identifier. A
-// platform atom pairs with the host's other axis where the toolchain lists that
-// pair as a load reads it ([buildconstraint.ListsWithCgoDisabled]), else with the
-// first pair it lists so, and an atom it lists nothing for derives nothing
-// ([matrix.1]). Whether the target builds a pair only its load answers, so every
+// platform atom pairs with the host's other axis where the toolchain builds that
+// pair, else with a pair it builds, and an atom it builds nothing for derives
+// nothing. Whether the target builds a pair only its load answers, so every
 // configuration but the host's is [load.Derived]; an atom pairing to the host's own
 // identifier keeps the host's entry.
 func configurationsOf(host *load.Configuration, atoms atomSet) []load.Configuration {
@@ -215,12 +214,12 @@ func configurationsOf(host *load.Configuration, atoms atomSet) []load.Configurat
 	}
 
 	for _, system := range atoms.OS {
-		if arch, built := partner(listedArchitectures(system), host.Arch); built {
+		if arch, built := partner(buildconstraint.ArchitecturesOf(system), host.Arch); built {
 			add(configurationFor(system, arch, nil))
 		}
 	}
 	for _, arch := range atoms.Arch {
-		if system, built := partner(listedSystems(arch), host.OS); built {
+		if system, built := partner(buildconstraint.SystemsOf(arch), host.OS); built {
 			add(configurationFor(system, arch, nil))
 		}
 	}
@@ -228,22 +227,6 @@ func configurationsOf(host *load.Configuration, atoms atomSet) []load.Configurat
 		add(configurationFor(host.OS, host.Arch, []string{tag}))
 	}
 	return configurations
-}
-
-// listedArchitectures is every architecture of system, sorted, that a load lists
-// ([buildconstraint.ListsWithCgoDisabled]).
-func listedArchitectures(system string) []string {
-	return slices.DeleteFunc(buildconstraint.ArchitecturesOf(system), func(arch string) bool {
-		return !buildconstraint.ListsWithCgoDisabled(system, arch)
-	})
-}
-
-// listedSystems is every operating system of arch, sorted, that a load lists
-// ([buildconstraint.ListsWithCgoDisabled]).
-func listedSystems(arch string) []string {
-	return slices.DeleteFunc(buildconstraint.SystemsOf(arch), func(system string) bool {
-		return !buildconstraint.ListsWithCgoDisabled(system, arch)
-	})
 }
 
 // configurationFor names one derived configuration the way an entry of the

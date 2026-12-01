@@ -51,6 +51,7 @@ type outline struct {
 	dropped       []load.Dropped
 	excludedByCgo []string
 	hidden        []string              // [load.Result.Hidden]
+	unlisted      []string              // [load.Result.Unlisted]
 	leftOut       []load.LeftOutPackage // [loads.settle]
 }
 
@@ -104,7 +105,7 @@ func (l *loads) add(one *findings.Configured) {
 		consumers[i] = r.Consumers[i].ID
 	}
 	l.configurations = append(l.configurations, r.Configuration)
-	l.outlines = append(l.outlines, outline{units: units, consumers: consumers, dropped: r.Dropped, excludedByCgo: r.ExcludedByCgo, hidden: r.Hidden})
+	l.outlines = append(l.outlines, outline{units: units, consumers: consumers, dropped: r.Dropped, excludedByCgo: r.ExcludedByCgo, hidden: r.Hidden, unlisted: r.Unlisted})
 	l.digests = append(l.digests, digestOf(one))
 	l.held = append(l.held, nil)
 	l.keep(len(l.held)-1, one)
