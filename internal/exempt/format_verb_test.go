@@ -305,7 +305,9 @@ func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 
 // The runtime's panic printer calls Error, or else String, on what panic is handed:
 // a value of the type or a pointer to it keeps the type's method, and an argument of
-// an interface type keeps those of every type converted to an interface.
+// an interface or type-parameter type keeps those of every type converted to an
+// interface or passed as a type argument whose method set has each method name the
+// argument's interface or constraint declares, only Error where that one declares it.
 func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {

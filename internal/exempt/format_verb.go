@@ -104,7 +104,10 @@ const anyVerb rune = 0
 // the tables of this file and the program's functions forwarding their variadic
 // operands to one. A computed format string binds every operand; only a method taking
 // no argument and returning one string is retained; and an operand reaches through a
-// pointer, a slice, an array and a map, stopping at each defined type.
+// pointer, a slice, an array and a map, stopping at each defined type. The builtin
+// panic is a facility too: it keeps the Error and String methods of the type its
+// argument has, with no walk beneath it, and where that argument is an interface or a
+// type parameter, those of every type that may be its value.
 func FormatVerbContractDetector(in *Program) ([]Exemption, error) {
 	sites := newDeclarationSites(in.Result.Fset)
 	f := &formatFlow{kept: newRetention(in, vocab.FormatVerbContract), sites: sites, wrappers: forwardingWrappers(in, sites)}
@@ -140,7 +143,8 @@ const panicDetail = "formatted by the runtime's panic printer"
 // panicked records what one call of the builtin panic hands the runtime's panic
 // printer, which calls Error on a value implementing error and otherwise String
 // on a fmt.Stringer (preprintpanics in go1.27.4 src/runtime/panic.go). A value of
-// a type T or *T keeps T's two methods, with no walk beneath T.
+// a type T or *T keeps T's two methods, with no walk beneath T. The load admits a
+// file with type errors, so a call of panic may have no argument or several.
 func (f *formatFlow) panicked(info *types.Info, call *ast.CallExpr) error {
 	b, isBuiltin := info.Uses[calledIdent(call.Fun)].(*types.Builtin)
 	if !isBuiltin || b.Name() != "panic" || len(call.Args) != 1 {
