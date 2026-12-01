@@ -1,0 +1,42 @@
+The program of the corpus fixture type-switch-on-an-operand-of-a-type-parameter-interface: the switch's operand is an interface
+built from the type parameter, so every method of every type is retained.
+
+-- go.mod --
+module example.com/tpswop
+
+go 1.27.1
+-- main.go --
+// Command target reads a value through a type switch on a generic interface.
+package main
+
+// item is the type the program passes in.
+type item struct{ n int }
+
+// Key completes the operand's interface.
+func (i item) Key() int { return i.n }
+
+// Read is called only through the switch's case.
+func (i item) Read() int { return i.n + 1 }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+// use switches on x's type.
+func use[V any](x interface{ Key() V }) int {
+	switch y := x.(type) {
+	case interface{ Read() int }:
+		return y.Read()
+	}
+	return 0
+}
+
+func main() {
+	println(use[int](item{n: 2}))
+	println(counter{n: 1}.count())
+}

@@ -763,6 +763,7 @@ func TestAnAssertionToATypeParameterRetainsEveryMethodOfEveryType(t *testing.T) 
 		{"switch-type-parameter-helper.txtar", "tpswitch", "seq.Range"},
 		{"assert-interface-of-a-type-parameter.txtar", "tpiface", "cell.Get"},
 		{"assert-local-interface-of-a-type-parameter.txtar", "tplocal", "holder.Extra"},
+		{"switch-on-an-operand-of-a-type-parameter.txtar", "tpswop", "item.Read"},
 	} {
 		t.Run(tc.archive, func(t *testing.T) {
 			t.Parallel()
@@ -788,6 +789,25 @@ func TestAnAssertionNamingNoTypeParameterRetainsOnlyWhatItAsserts(t *testing.T) 
 	for _, unwanted := range []string{"seq.Spare", "counter.Reset"} {
 		if slices.Contains(got, "go://example.com/tpnone#"+unwanted) {
 			t.Errorf("InterfaceSatisfactionDetector(assert-no-type-parameter.txtar) retained %v, want no %s", got, unwanted)
+		}
+	}
+}
+
+// An assertion to a type parameter that only a test file writes retains every
+// method at the method's own declaration, so the retention is production evidence
+// and no method of the program reads as kept by tests alone.
+func TestATestFilesAssertionToATypeParameterRetainsAsProductionEvidence(t *testing.T) {
+	t.Parallel()
+	shared := analysisOf(t, "assert-type-parameter-in-a-test-file.txtar", Options{})
+	got := retainedRefs(t, shared, vocab.InterfaceSatisfaction)
+	for _, want := range []string{"item.Run", "item.Spare", "counter.Reset"} {
+		if !slices.Contains(got, "go://example.com/tptest#"+want) {
+			t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-in-a-test-file.txtar) retained %v, want %s among them", got, want)
+		}
+	}
+	for _, e := range retained(t, shared, vocab.InterfaceSatisfaction) {
+		if strings.HasSuffix(e.File, "_test.go") {
+			t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-in-a-test-file.txtar) held %s at %s, a test file, want the member's own declaration", e.ID, e.File)
 		}
 	}
 }

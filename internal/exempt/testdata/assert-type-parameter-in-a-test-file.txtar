@@ -1,0 +1,43 @@
+The program of the corpus fixture type-assertion-to-a-type-parameter-in-a-test-file: only a test file writes the
+assertion, and every method is retained at its own declaration as production evidence.
+
+-- go.mod --
+module example.com/tptest
+
+go 1.27.1
+-- main.go --
+// Command target boxes an item.
+package main
+
+// item is the type the program boxes.
+type item struct{ n int }
+
+// Run is called only by a test, through its assertion.
+func (i item) Run() { println(i.n) }
+
+// Spare is never called.
+func (item) Spare() {}
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func box() any { return item{n: 1} }
+
+func main() {
+	println(box() != nil)
+	println(counter{n: 1}.count())
+}
+-- main_test.go --
+package main
+
+import "testing"
+
+func as[T any](x any) T { return x.(T) }
+
+func TestRun(t *testing.T) { as[interface{ Run() }](box()).Run() }

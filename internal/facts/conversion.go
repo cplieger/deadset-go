@@ -311,6 +311,19 @@ func ErrorsAsTarget(info *types.Info, c *ast.CallExpr) types.Type {
 	return nil
 }
 
+// ErrorsAsOpaque reports whether one call is errors.As with a second argument whose
+// static type is no pointer, such as any(&t): its target type is known only at run
+// time, so the call may assert any interface.
+func ErrorsAsOpaque(info *types.Info, c *ast.CallExpr) bool {
+	name := calleeName(c.Fun)
+	fn, isFunc := info.Uses[name].(*types.Func)
+	if name == nil || !isFunc || fn.Pkg() == nil || fn.Pkg().Path() != "errors" || fn.Name() != "As" || len(c.Args) != 2 {
+		return false
+	}
+	_, isPointer := types.Unalias(info.TypeOf(c.Args[1])).(*types.Pointer)
+	return !isPointer
+}
+
 // calleeName is the identifier a call names its function by, through a package
 // qualifier and an instantiation, and nil for any other callee.
 func calleeName(fun ast.Expr) *ast.Ident {
