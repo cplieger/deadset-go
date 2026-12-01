@@ -5,7 +5,6 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
-	"slices"
 
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
@@ -70,66 +69,15 @@ type assertedInterface struct {
 // does not name what an instantiation asserts.
 func assertedOf(t types.Type) (assertedInterface, bool) {
 	name := types.TypeString(t, nil)
-	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam {
-		return assertedInterface{name: name, open: true}, true
-	}
+	_, isParam := types.Unalias(t).(*types.TypeParam)
 	iface, isInterface := types.Unalias(t).Underlying().(*types.Interface)
-	if !isInterface {
-		return assertedInterface{}, false
+	switch {
+	case isParam, isInterface && len(facts.TypeParamsIn(iface)) > 0:
+		return assertedInterface{name: name, open: true}, true
+	case isInterface:
+		return assertedInterface{iface: iface, name: name}, true
 	}
-	return assertedInterface{iface: iface, name: name, open: mentionsTypeParam(iface)}, true
-}
-
-// mentionsTypeParam reports whether a type parameter appears anywhere in t: in a
-// method signature, an element, a field, a type argument, or the underlying type
-// of a type declared inside a generic function.
-func mentionsTypeParam(t types.Type) bool {
-	seen := make(map[types.Type]bool)
-	stack := []types.Type{t}
-	for len(stack) > 0 {
-		cur := types.Unalias(stack[len(stack)-1])
-		stack = stack[:len(stack)-1]
-		if cur == nil || seen[cur] {
-			continue
-		}
-		seen[cur] = true
-		if _, isParam := cur.(*types.TypeParam); isParam {
-			return true
-		}
-		stack = append(stack, typeParts(cur)...)
-	}
-	return false
-}
-
-// typeParts is each type one level below t that a type parameter may appear in.
-func typeParts(t types.Type) []types.Type {
-	var parts []types.Type
-	switch u := t.(type) {
-	case *types.Named:
-		parts = slices.Collect(u.TypeArgs().Types())
-		if obj := u.Obj(); obj.Pkg() != nil && obj.Parent() != obj.Pkg().Scope() {
-			parts = append(parts, u.Underlying())
-		}
-	case *types.Interface:
-		for m := range u.Methods() {
-			parts = append(parts, m.Type())
-		}
-	case *types.Signature:
-		parts = append(parts, u.Params(), u.Results())
-	case *types.Tuple:
-		for v := range u.Variables() {
-			parts = append(parts, v.Type())
-		}
-	case *types.Struct:
-		for field := range u.Fields() {
-			parts = append(parts, field.Type())
-		}
-	case *types.Map:
-		parts = append(parts, u.Key(), u.Elem())
-	case interface{ Elem() types.Type }: // a pointer, slice, array or channel
-		parts = append(parts, u.Elem())
-	}
-	return parts
+	return assertedInterface{}, false
 }
 
 // reflectHeld is one value a reflect.Value expression may hold, or one type a

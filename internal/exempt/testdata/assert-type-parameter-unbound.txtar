@@ -1,0 +1,45 @@
+A published generic helper asserts its type parameter on any value. An outside
+program can instantiate it with any interface, so every method of a type the
+package converts to any is retained, the one the package's own instantiation
+asserts and the one it does not, and a method of a type it never converts to an
+interface is not.
+
+-- go.mod --
+module example.com/tpopen
+
+go 1.27.1
+-- lib.go --
+// Package tpopen hands out a value and an assertion helper.
+package tpopen
+
+type freer interface{ Free() int }
+
+type loose struct{ n int }
+
+func (l loose) Free() int { return l.n }
+
+func (l loose) Other() int { return l.n }
+
+type counter struct{ n int }
+
+func (c counter) Reset() counter { return counter{} }
+
+// As asserts V on x.
+func As[V any](x any) (V, bool) {
+	v, ok := x.(V)
+	return v, ok
+}
+
+// Value is a value of loose.
+func Value() any { return loose{n: 1} }
+
+// Free reads Value through the helper.
+func Free() int {
+	if f, ok := As[freer](Value()); ok {
+		return f.Free()
+	}
+	return 0
+}
+
+// Count reads a counter directly.
+func Count() int { return counter{n: 2}.n }

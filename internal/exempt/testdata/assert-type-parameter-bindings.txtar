@@ -1,0 +1,36 @@
+A type parameter bound through another generic's type parameter to an interface, and
+once to a type that is no interface: the assertion asserts ranged, so seq.Range is
+retained and seq.Spare, which ranged does not declare, is not.
+
+-- go.mod --
+module example.com/tpbind
+
+go 1.27.1
+-- lib.go --
+// Package tpbind reads values through a chain of generic assertion helpers.
+package tpbind
+
+type ranged interface{ Range() int }
+
+type seq struct{ n int }
+
+func (s seq) Range() int { return s.n }
+
+func (s seq) Spare() int { return s.n }
+
+func as[T any](x any) (T, bool) {
+	t, ok := x.(T)
+	return t, ok
+}
+
+func outer[U any](x any) (U, bool) { return as[U](x) }
+
+// Use asserts ranged and int on one value.
+func Use() int {
+	var x any = seq{n: 3}
+	n, _ := as[int](x)
+	if r, ok := outer[ranged](x); ok {
+		return r.Range() + n
+	}
+	return n
+}

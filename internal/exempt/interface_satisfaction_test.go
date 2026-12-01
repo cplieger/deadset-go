@@ -751,3 +751,58 @@ func TestTheLocalizerStatesNoInterfaceVariadicInWhatTheLoadedProgramLacks(t *tes
 		})
 	}
 }
+
+// The programs of the corpus fixtures on a plain generic assertion helper: x.(T), a
+// type switch case T, and x.(getter[V]) assert what each instantiation makes, so the
+// method the instantiation reaches is retained and a method of a type the program
+// never converts to an interface is not.
+func TestAnAssertionToATypeParameterRetainsWhatItsInstantiationReaches(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ archive, module, reached string }{
+		{"assert-type-parameter-helper.txtar", "tpassert", "seq.Range"},
+		{"switch-type-parameter-helper.txtar", "tpswitch", "seq.Range"},
+		{"assert-interface-of-a-type-parameter.txtar", "tpiface", "cell.Get"},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			t.Parallel()
+			got := retainedRefs(t, analysisOf(t, tc.archive, Options{}), vocab.InterfaceSatisfaction)
+			prefix := "go://example.com/" + tc.module + "#"
+			if !slices.Contains(got, prefix+tc.reached) {
+				t.Errorf("InterfaceSatisfactionDetector(%s) retained %v, want %s among them", tc.archive, got, tc.reached)
+			}
+			if slices.Contains(got, prefix+"counter.Reset") {
+				t.Errorf("InterfaceSatisfactionDetector(%s) retained %v, want no counter.Reset: counter never reaches an interface", tc.archive, got)
+			}
+		})
+	}
+}
+
+// A type parameter passed on as another generic's type argument asserts what that
+// generic's instantiations bind it to, and a binding that is no interface asserts
+// nothing.
+func TestAnAssertionToATypeParameterFollowsItsBindingsThroughAnotherGeneric(t *testing.T) {
+	t.Parallel()
+	got := retainedRefs(t, analysisOf(t, "assert-type-parameter-bindings.txtar", Options{}), vocab.InterfaceSatisfaction)
+	if !slices.Contains(got, "go://example.com/tpbind#seq.Range") {
+		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-bindings.txtar) retained %v, want seq.Range among them", got)
+	}
+	if slices.Contains(got, "go://example.com/tpbind#seq.Spare") {
+		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-bindings.txtar) retained %v, want no seq.Spare: ranged does not declare it", got)
+	}
+}
+
+// An assertion to a type parameter of a published generic, which an outside program
+// instantiates as it likes, may assert any interface, so it keeps the whole method
+// set of each type reaching its operand.
+func TestAnAssertionToAnUnboundTypeParameterKeepsEveryMethodOfWhatReachesIt(t *testing.T) {
+	t.Parallel()
+	got := retainedRefs(t, analysisOf(t, "assert-type-parameter-unbound.txtar", Options{}), vocab.InterfaceSatisfaction)
+	for _, want := range []string{"go://example.com/tpopen#loose.Free", "go://example.com/tpopen#loose.Other"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want %s among them", got, want)
+		}
+	}
+	if slices.Contains(got, "go://example.com/tpopen#counter.Reset") {
+		t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-unbound.txtar) retained %v, want no counter.Reset: counter never reaches an interface", got)
+	}
+}

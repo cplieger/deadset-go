@@ -42,9 +42,10 @@ type Conversion struct {
 //
 // A type assertion takes a value out of an interface, so it is no site itself; a
 // concrete type whose value reaches the operand's interface and that implements the
-// asserted one reaches the asserted interface there ([conversionScan.asserted]).
-func Conversions(at *inventory.Positions, pkgs []*packages.Package) []Conversion {
-	s := &conversionScan{at: at}
+// asserted one reaches the asserted interface there ([conversionScan.asserted]). An
+// assertion to a type parameter asserts what bound makes it in each instantiation.
+func Conversions(at *inventory.Positions, pkgs []*packages.Package, bound *Instantiations) []Conversion {
+	s := &conversionScan{at: at, instances: bound}
 	for p, f := range inventory.Sources(pkgs, at.Fset) {
 		s.info = p.TypesInfo
 		s.walk(f)
@@ -65,9 +66,10 @@ func conversionsIn(info *types.Info, decl ast.Node) []Conversion {
 // conversionScan accumulates the conversion sites of one loaded configuration.
 type conversionScan struct {
 	at         *inventory.Positions
-	info       *types.Info    // the type information of the variant compiling the file being walked
-	callee     *types.Package // the package of the call whose arguments are being recorded
-	results    []types.Type   // the result types of the enclosing function
+	info       *types.Info     // the type information of the variant compiling the file being walked
+	callee     *types.Package  // the package of the call whose arguments are being recorded
+	instances  *Instantiations // the bindings an assertion to a type parameter asserts
+	results    []types.Type    // the result types of the enclosing function
 	sites      []Conversion
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
 	assertions []assertion
@@ -91,13 +93,15 @@ func (s *conversionScan) walk(f *ast.File) {
 	}
 }
 
-// assertion is one type assertion or type-switch case naming an interface, on an
-// operand of interface type.
+// assertion is one type assertion or type-switch case naming an interface or a type
+// parameter, on an operand of interface type. A whole assertion asserts, on a value
+// of any type, that type's whole method set ([conversionScan.instantiatedAssertions]).
 type assertion struct {
 	operand *types.Interface
 	to      types.Type
 	site    token.Pos
 	holder  token.Pos
+	whole   bool
 }
 
 // bySite orders two conversions by where they are written, then by the type
@@ -279,13 +283,13 @@ func (s *conversionScan) calleePackage(fun ast.Expr) *types.Package {
 // errorsAs keeps a call of errors.As or errors.AsType as the assertion of an error
 // to the target type it is, which the standard library makes by reflection.
 func (s *conversionScan) errorsAs(c *ast.CallExpr) {
-	target := ErrorsAsTarget(s.info, c)
-	if target == nil || interfaceOf(target) == nil {
-		return
+	if target := ErrorsAsTarget(s.info, c); target != nil {
+		s.keepAssertion(errorInterface, target, c.Pos())
 	}
-	errorType, _ := types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
-	s.assertions = append(s.assertions, assertion{operand: errorType, to: target, site: c.Pos(), holder: s.holder})
 }
+
+// errorInterface is the method set of the predeclared error type.
+var errorInterface, _ = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
 // ErrorsAsTarget is the type a call of errors.As or errors.AsType asserts its error
 // to: what the second argument of errors.As points to, and the type argument of
@@ -567,19 +571,32 @@ func requiredMethods(constraint types.Type, params *types.TypeParamList, args *t
 	if iface == nil || iface.NumMethods() == 0 {
 		return nil
 	}
-	return substitutedInterface(iface, params, args)
+	return substitutedInterface(iface, argumentOf(params, args))
 }
 
-// instantiatedAt is one generic type's instance with every type parameter of
-// params among its type arguments replaced by the argument at its index, and the
-// type itself where it has no type argument or the instantiation fails.
-func instantiatedAt(named *types.Named, params *types.TypeParamList, args *types.TypeList) types.Type {
+// argumentOf binds each type parameter of params to the argument at its index, and
+// any other to nil.
+func argumentOf(params *types.TypeParamList, args *types.TypeList) func(*types.TypeParam) types.Type {
+	return func(p *types.TypeParam) types.Type {
+		for k := range min(params.Len(), args.Len()) {
+			if params.At(k) == p {
+				return args.At(k)
+			}
+		}
+		return nil
+	}
+}
+
+// instantiatedAt is one generic type's instance with every type parameter bind
+// binds among its type arguments replaced by its binding, and the type itself where
+// it has no type argument or the instantiation fails.
+func instantiatedAt(named *types.Named, bind func(*types.TypeParam) types.Type) types.Type {
 	if named.TypeArgs().Len() == 0 {
 		return named
 	}
 	mapped := make([]types.Type, named.TypeArgs().Len())
 	for j := range mapped {
-		mapped[j] = substituted(named.TypeArgs().At(j), params, args)
+		mapped[j] = substituted(named.TypeArgs().At(j), bind)
 	}
 	instantiated, err := types.Instantiate(nil, named.Origin(), mapped, false)
 	if err != nil {
@@ -588,48 +605,46 @@ func instantiatedAt(named *types.Named, params *types.TypeParamList, args *types
 	return instantiated
 }
 
-// substituted is t with every type parameter of params replaced by the argument
-// at its index, through every type constructor and through the type arguments of
-// a generic type. A signature loses its receiver.
-func substituted(t types.Type, params *types.TypeParamList, args *types.TypeList) types.Type {
+// substituted is t with every type parameter bind binds replaced by its binding,
+// through every type constructor and through the type arguments of a generic type.
+// A signature loses its receiver.
+func substituted(t types.Type, bind func(*types.TypeParam) types.Type) types.Type {
 	switch u := types.Unalias(t).(type) {
 	case *types.TypeParam:
-		for k := range min(params.Len(), args.Len()) {
-			if params.At(k) == u {
-				return args.At(k)
-			}
+		if bound := bind(u); bound != nil {
+			return bound
 		}
 	case *types.Pointer:
-		return types.NewPointer(substituted(u.Elem(), params, args))
+		return types.NewPointer(substituted(u.Elem(), bind))
 	case *types.Slice:
-		return types.NewSlice(substituted(u.Elem(), params, args))
+		return types.NewSlice(substituted(u.Elem(), bind))
 	case *types.Array:
-		return types.NewArray(substituted(u.Elem(), params, args), u.Len())
+		return types.NewArray(substituted(u.Elem(), bind), u.Len())
 	case *types.Map:
-		return types.NewMap(substituted(u.Key(), params, args), substituted(u.Elem(), params, args))
+		return types.NewMap(substituted(u.Key(), bind), substituted(u.Elem(), bind))
 	case *types.Chan:
-		return types.NewChan(u.Dir(), substituted(u.Elem(), params, args))
+		return types.NewChan(u.Dir(), substituted(u.Elem(), bind))
 	case *types.Signature:
 		return types.NewSignatureType(nil, nil, nil,
-			substitutedTuple(u.Params(), params, args), substitutedTuple(u.Results(), params, args), u.Variadic())
+			substitutedTuple(u.Params(), bind), substitutedTuple(u.Results(), bind), u.Variadic())
 	case *types.Struct:
-		return substitutedStruct(u, params, args)
+		return substitutedStruct(u, bind)
 	case *types.Interface:
-		return substitutedInterface(u, params, args)
+		return substitutedInterface(u, bind)
 	case *types.Named:
-		return instantiatedAt(u, params, args)
+		return instantiatedAt(u, bind)
 	}
 	return t
 }
 
 // substitutedStruct is one struct type with [substituted] applied to every field's
 // type.
-func substitutedStruct(u *types.Struct, params *types.TypeParamList, args *types.TypeList) *types.Struct {
+func substitutedStruct(u *types.Struct, bind func(*types.TypeParam) types.Type) *types.Struct {
 	fields := make([]*types.Var, u.NumFields())
 	tags := make([]string, u.NumFields())
 	for i := range u.NumFields() {
 		f := u.Field(i)
-		fields[i] = types.NewField(f.Pos(), f.Pkg(), f.Name(), substituted(f.Type(), params, args), f.Embedded())
+		fields[i] = types.NewField(f.Pos(), f.Pkg(), f.Name(), substituted(f.Type(), bind), f.Embedded())
 		tags[i] = u.Tag(i)
 	}
 	return types.NewStruct(fields, tags)
@@ -637,10 +652,10 @@ func substitutedStruct(u *types.Struct, params *types.TypeParamList, args *types
 
 // substitutedInterface is the interface of one interface type's methods with
 // [substituted] applied to every signature. Its type terms are left out.
-func substitutedInterface(u *types.Interface, params *types.TypeParamList, args *types.TypeList) *types.Interface {
+func substitutedInterface(u *types.Interface, bind func(*types.TypeParam) types.Type) *types.Interface {
 	methods := make([]*types.Func, 0, u.NumMethods())
 	for m := range u.Methods() {
-		sig, _ := substituted(m.Signature(), params, args).(*types.Signature)
+		sig, _ := substituted(m.Signature(), bind).(*types.Signature)
 		methods = append(methods, types.NewFunc(m.Pos(), m.Pkg(), m.Name(), sig))
 	}
 	return types.NewInterfaceType(methods, nil).Complete()
@@ -648,22 +663,27 @@ func substitutedInterface(u *types.Interface, params *types.TypeParamList, args 
 
 // substitutedTuple is one parameter or result list with [substituted] applied to
 // every variable's type.
-func substitutedTuple(tuple *types.Tuple, params *types.TypeParamList, args *types.TypeList) *types.Tuple {
+func substitutedTuple(tuple *types.Tuple, bind func(*types.TypeParam) types.Type) *types.Tuple {
 	vars := make([]*types.Var, 0, tuple.Len())
 	for v := range tuple.Variables() {
-		vars = append(vars, types.NewParam(v.Pos(), v.Pkg(), v.Name(), substituted(v.Type(), params, args)))
+		vars = append(vars, types.NewParam(v.Pos(), v.Pkg(), v.Name(), substituted(v.Type(), bind)))
 	}
 	return types.NewTuple(vars...)
 }
 
-// assert keeps one type assertion of an interface-typed operand to an interface.
+// assert keeps one type assertion of an interface-typed operand.
 func (s *conversionScan) assert(operand, asserted ast.Expr) {
-	from := interfaceOf(s.typeOf(operand))
-	to := s.typeOf(asserted)
-	if from == nil || interfaceOf(to) == nil {
-		return
+	if from := interfaceOf(s.typeOf(operand)); from != nil {
+		s.keepAssertion(from, s.typeOf(asserted), asserted.Pos())
 	}
-	s.assertions = append(s.assertions, assertion{operand: from, to: to, site: asserted.Pos(), holder: s.holder})
+}
+
+// keepAssertion keeps one assertion on an operand of interface type to an interface
+// or a type parameter, which an instantiation may bind to an interface.
+func (s *conversionScan) keepAssertion(operand *types.Interface, to types.Type, site token.Pos) {
+	if _, isParam := types.Unalias(to).(*types.TypeParam); isParam || interfaceOf(to) != nil {
+		s.assertions = append(s.assertions, assertion{operand: operand, to: to, site: site, holder: s.holder})
+	}
 }
 
 // typeSwitch keeps every interface case of one type switch.

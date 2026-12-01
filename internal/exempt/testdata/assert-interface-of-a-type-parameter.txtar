@@ -1,0 +1,47 @@
+The program of the corpus fixture type-assertion-to-an-interface-of-a-type-parameter:
+its instantiation reaches seq.Range only through the assertion; counter.Reset
+stays unretained.
+
+-- go.mod --
+module example.com/tpiface
+
+go 1.27.1
+-- main.go --
+// Command target reads a value through a generic assertion helper.
+package main
+
+// getter is the interface the helper asserts, built from its type parameter.
+type getter[V any] interface{ Get() V }
+
+// cell is the type the program converts to any.
+type cell struct{ v int }
+
+// Get is called only through the interface the helper asserts.
+func (c cell) Get() int { return c.v }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+// get asserts getter[V] on x.
+func get[V any](x any) (V, bool) {
+	g, ok := x.(getter[V])
+	if !ok {
+		var zero V
+		return zero, false
+	}
+	return g.Get(), true
+}
+
+func main() {
+	var x any = cell{v: 3}
+	if n, ok := get[int](x); ok {
+		println(n)
+	}
+	println(counter{n: 1}.count())
+}

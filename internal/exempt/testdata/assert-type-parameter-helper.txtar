@@ -1,0 +1,43 @@
+The program of the corpus fixture type-assertion-to-a-type-parameter:
+its instantiation reaches seq.Range only through the assertion; counter.Reset
+stays unretained.
+
+-- go.mod --
+module example.com/tpassert
+
+go 1.27.1
+-- main.go --
+// Command target reads a value through a generic assertion helper.
+package main
+
+// ranged is the interface the helper is instantiated with.
+type ranged interface{ Range() int }
+
+// seq is the type the program converts to any.
+type seq struct{ n int }
+
+// Range is called only through the interface the helper's instantiation asserts.
+func (s seq) Range() int { return s.n }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+// as asserts T on x.
+func as[T any](x any) (T, bool) {
+	t, ok := x.(T)
+	return t, ok
+}
+
+func main() {
+	var x any = seq{n: 3}
+	if r, ok := as[ranged](x); ok {
+		println(r.Range())
+	}
+	println(counter{n: 1}.count())
+}
