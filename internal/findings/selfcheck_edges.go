@@ -40,7 +40,8 @@ type evaluation struct {
 // A declared edge stands for a consumer this analysis cannot see, so a finding about
 // a symbol an edge names, dead or narrowable, is pending: it moves into the record,
 // where the merge resolves it against the paired side. Two edges naming one symbol
-// each get a record carrying the finding, which leaves the list once.
+// each get a record carrying the finding, which leaves the list once. A side whose
+// reference several declarations share holds them all ([pass.alternatives]).
 func (in *pass) evaluate(findings []Finding) ([]Finding, []evaluation) {
 	if in.Edges == nil {
 		return findings, nil
@@ -50,9 +51,12 @@ func (in *pass) evaluate(findings []Finding) ([]Finding, []evaluation) {
 		return findings, nil
 	}
 
+	alternatives := in.alternatives(own, findings)
 	held := make(map[inventory.SymbolID]int, len(findings))
 	for i := range findings {
-		held[findings[i].id] = i
+		if !alternatives[i] {
+			held[findings[i].id] = i
+		}
 	}
 
 	pending := make(map[int]bool, len(own))
@@ -77,7 +81,7 @@ func (in *pass) evaluate(findings []Finding) ([]Finding, []evaluation) {
 
 	kept := make([]Finding, 0, len(findings))
 	for i := range findings {
-		if !pending[i] {
+		if !pending[i] && !alternatives[i] {
 			kept = append(kept, findings[i])
 		}
 	}
@@ -87,4 +91,36 @@ func (in *pass) evaluate(findings []Finding) ([]Finding, []evaluation) {
 		return report.CompareEvaluations(&keyA, &keyB)
 	})
 	return kept, evaluations
+}
+
+// alternatives is, by place in findings, every finding an own side withdraws by
+// naming a reference more than one declaration shares, one per platform: the
+// finding about each of them and every finding of a dead component one of them is
+// a member of. Which platform compiles the other language's use is not something
+// this analysis sees, so the side holds every alternative live rather than judging
+// the first; a finding about a part of one stays reported.
+func (in *pass) alternatives(own []edges.Reference, findings []Finding) map[int]bool {
+	declarations := make(map[inventory.SymbolID]bool)
+	for _, side := range own {
+		for _, id := range in.shared[side.Symbol] {
+			declarations[id] = true
+		}
+	}
+	if len(declarations) == 0 {
+		return nil
+	}
+	components := make(map[string]bool)
+	for i := range findings {
+		if found := &findings[i]; !found.local && declarations[found.id] && found.Component.ID != "" {
+			components[found.Component.ID] = true
+		}
+	}
+	withdrawn := make(map[int]bool)
+	for i := range findings {
+		found := &findings[i]
+		if !found.local && (declarations[found.id] || components[found.Component.ID]) {
+			withdrawn[i] = true
+		}
+	}
+	return withdrawn
 }

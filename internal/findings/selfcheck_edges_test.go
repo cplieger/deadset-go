@@ -1,12 +1,16 @@
 package findings
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/edges"
+	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -228,4 +232,73 @@ func unevaluated(result Result) []Finding {
 		}
 	}
 	return all
+}
+
+func TestAnEdgeOnAReferenceDeclaredPerPlatformHoldsEveryDeclaration(t *testing.T) {
+	t.Parallel()
+	const edgesDocument = `{"description": "Two edges on functions declared per platform.", "edges": {
+  "wire/Generated": {"because": "generated", "provides": "go://example.com/perplatform#Generated", "used_by": "ts://@example/web/src/wire.ts#Generated"},
+  "wire/Other": {"because": "generated", "provides": "go://example.com/perplatform#Other", "used_by": "ts://@example/web/src/wire.ts#Other"}}}`
+	platforms := []load.Configuration{
+		{ID: "linux-amd64", OS: "linux", Arch: "amd64"},
+		{ID: "windows-amd64", OS: "windows", Arch: "amd64"},
+	}
+	emitters := map[vocab.Code]Emitter{
+		vocab.UnusedUnexported:  unusedUnexported,
+		vocab.UnnecessaryExport: unnecessaryExport,
+		vocab.UnreachableExport: unreachableExport,
+	}
+	for _, tc := range []struct {
+		name  string
+		edges string
+		want  []string
+		live  []evaluated
+	}{
+		{
+			name: "named by an edge", edges: edgesDocument,
+			live: []evaluated{
+				{edge: "wire/Generated", side: "provides", symbol: "go://example.com/perplatform#Generated", state: "live"},
+				{edge: "wire/Other", side: "provides", symbol: "go://example.com/perplatform#Other", state: "live"},
+			},
+		},
+		{
+			name: "named by no edge",
+			want: []string{
+				"DS1501 gen_linux.go:3", "DS1101 gen_linux.go:5",
+				"DS1101 gen_windows.go:3", "DS1501 gen_windows.go:5", "DS1002 gen_windows.go:7",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := extract(t, "selfcheck-edges-per-platform.txtar")
+			if tc.edges != "" {
+				if err := os.WriteFile(filepath.Join(dir, "deadset-edges.json"), []byte(tc.edges), 0o600); err != nil {
+					t.Fatalf("Setup: write the edges document: %v", err)
+				}
+			}
+			in := inputOfDir(t, dir, applicationConfig(), Consumers{}, platforms...)
+			declared, err := edges.Read(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("Setup: edges.Read: %v", err)
+			}
+			in.Edges = declared
+			result := computed(t, in, emitters)
+
+			var got []string
+			for _, found := range unevaluated(result) {
+				if strings.HasPrefix(found.Position.Path, "gen_") {
+					got = append(got, fmt.Sprintf("%s %s:%d", found.Code, found.Position.Path, found.Position.Line))
+				}
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tc.want))
+			if !slices.Equal(got, want) {
+				t.Errorf("the pass reports or holds pending %v, want %v", got, want)
+			}
+			if got := asNamed(result.Evaluations); !slices.Equal(got, tc.live) {
+				t.Errorf("Evaluate() published %+v, want %+v", got, tc.live)
+			}
+		})
+	}
 }
