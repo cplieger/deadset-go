@@ -53,8 +53,9 @@ type pass struct {
 	literals   map[string][]literalSite
 	constTypes map[inventory.SymbolID]inventory.SymbolID
 	twins      *twins
-	carriers   map[inventory.SymbolID][]carrier // [readCarriers]
-	satisfying map[inventory.SymbolID]bool      // [pass.readSatisfying]
+	carriers   map[inventory.SymbolID][]carrier            // [readCarriers]
+	promoted   map[inventory.SymbolID][]inventory.SymbolID // [readCarriers]
+	satisfying map[inventory.SymbolID]bool                 // [pass.readSatisfying]
 	cascades   *cascades
 	artifacts  *artifactFacts
 
@@ -146,6 +147,7 @@ func newPass(in *Input) (*pass, error) {
 	a.fixed = make(map[inventory.SymbolID]bool)
 	a.twins = newTwins()
 	a.carriers = make(map[inventory.SymbolID][]carrier)
+	a.promoted = make(map[inventory.SymbolID][]inventory.SymbolID)
 	a.satisfying = make(map[inventory.SymbolID]bool)
 	a.interfaces = newInterfaceFacts(a)
 	if err := each(in.Per, a.readDeclarations); err != nil {
@@ -202,7 +204,7 @@ func (in *pass) readDeclarations(_ int, one *Configured) error {
 	in.interfaces.configuration(in, one, files)
 	readFixed(one, in.fixed)
 	in.twins.read(one, files)
-	readCarriers(one, in.carriers)
+	readCarriers(one, in.carriers, in.promoted)
 	in.readSatisfying(one)
 	return nil
 }
