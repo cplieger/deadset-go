@@ -112,27 +112,46 @@ func configuredRoot(kind roots.RootKind) bool {
 }
 
 // widenRootedMethods widens to outside the module every exported method of a type a
-// configured root names: the code that holds the type's values can call them, so the
-// types their signatures name are exposed through them as well.
+// configured root reaches: the rooted type itself, and each type the root's values
+// reach through exported fields, promoted members, signatures and the methods
+// widened before it, solved to a fixpoint. The code that holds those values can call
+// the methods whether or not a reference of the run shows the call, so the types
+// their signatures name are exposed through them as well. Only a configured root's
+// reach counts here: the run's references show every call the loaded code makes.
 func (n *narrowing) widenRootedMethods() {
-	rooted := make(map[inventory.SymbolID]bool)
+	reach := make(map[inventory.SymbolID]narrowScope)
 	for i := range n.in.Merged.Roots {
 		if root := &n.in.Merged.Roots[i]; configuredRoot(root.Kind) {
-			rooted[root.ID] = true
+			reach[root.ID] = scopeOutside
 		}
 	}
-	if len(rooted) == 0 {
+	if len(reach) == 0 {
 		return
 	}
-	for i := range n.in.Merged.Symbols {
-		symbol := &n.in.Merged.Symbols[i]
-		if symbol.Kind != inventory.KindMethod || !symbol.Exported {
-			continue
+	methods := n.exportedMethods()
+	for widened := true; widened; {
+		widened = false
+		exposed := exposureOf(n.in.carriers, reach)
+		reached := func(id inventory.SymbolID) bool {
+			return reach[id] >= scopeOutside || exposed[id] >= scopeOutside
 		}
-		if slices.ContainsFunc(symbol.Parents, func(id inventory.SymbolID) bool { return rooted[id] }) {
-			n.reach[symbol.ID] = scopeOutside
+		for _, method := range methods {
+			if reach[method.ID] < scopeOutside && slices.ContainsFunc(method.Parents, reached) {
+				reach[method.ID], n.reach[method.ID], widened = scopeOutside, scopeOutside, true
+			}
 		}
 	}
+}
+
+// exportedMethods lists every exported method of the target, in inventory order.
+func (n *narrowing) exportedMethods() []*inventory.Symbol {
+	var methods []*inventory.Symbol
+	for i := range n.in.Merged.Symbols {
+		if symbol := &n.in.Merged.Symbols[i]; symbol.Kind == inventory.KindMethod && symbol.Exported {
+			methods = append(methods, symbol)
+		}
+	}
+	return methods
 }
 
 // widen folds one reference into the spread of the declaration it names.
@@ -316,25 +335,25 @@ type carrier struct {
 	isType bool
 }
 
-// readCarriers keys every type of the target by its carriers in its own package
-// in one configuration, adding to held: an exported function, method, variable or
-// constant whose type names it, an exported field whose type names it, an exported
-// member of the type itself, and a type whose definition names it ([typeNamesIn]).
+// readCarriers keys every type of the target by its carriers in one configuration,
+// adding to held: a function, method, variable or constant whose type names it, an
+// exported field whose type names it, an exported member of the type itself, and a
+// type whose definition names it ([typeNamesIn]), wherever the target declares the
+// carrier. An unexported function, variable or constant reaches no further than its
+// package unless a configured root names it, so keying it widens nothing else.
 func readCarriers(one *Configured, held map[inventory.SymbolID][]carrier) {
 	if one.Facts == nil {
 		return
 	}
 	for p := range one.Facts.Typed() {
-		k := carrierKeys{held: held, one: one, path: p.Types.Path()}
+		k := carrierKeys{held: held, one: one}
 		declared := p.Types.Scope()
 		for _, name := range declared.Names() {
 			switch object := declared.Lookup(name).(type) {
 			case *types.TypeName:
 				k.typeName(object)
 			case *types.Func, *types.Var, *types.Const:
-				if object.Exported() {
-					k.names(object, false, object.Type())
-				}
+				k.names(object, false, object.Type())
 			}
 		}
 	}
@@ -344,13 +363,12 @@ func readCarriers(one *Configured, held map[inventory.SymbolID][]carrier) {
 type carrierKeys struct {
 	held map[inventory.SymbolID][]carrier
 	one  *Configured
-	path string
 }
 
-// names keys every type of the package t spells to the carrier object.
+// names keys every type of the target t spells to the carrier object.
 func (k *carrierKeys) names(object types.Object, isType bool, t types.Type) {
 	spelled := make(map[*types.TypeName]bool)
-	typeNamesIn(spelled, k.path, t)
+	typeNamesIn(spelled, t)
 	for name := range spelled {
 		if name != object {
 			k.add(name, object, isType)
@@ -367,11 +385,12 @@ func (k *carrierKeys) add(name *types.TypeName, object types.Object, isType bool
 	}
 }
 
-// typeName keys the carriers one type declares: its definition, for every type it
-// names, and its exported members, for itself and for the types they name.
+// typeName keys the carriers one type declares: its definition and its type
+// parameters' constraints, for every type they name, and its exported members, for
+// itself and for the types they name.
 func (k *carrierKeys) typeName(object *types.TypeName) {
 	if object.IsAlias() {
-		k.names(object, true, types.Unalias(object.Type()))
+		k.names(object, true, object.Type())
 		return
 	}
 	defined, isNamed := object.Type().(*types.Named)
@@ -379,6 +398,9 @@ func (k *carrierKeys) typeName(object *types.TypeName) {
 		return
 	}
 	k.names(object, true, defined.Underlying())
+	for param := range defined.TypeParams().TypeParams() {
+		k.names(object, true, param.Constraint())
+	}
 	for method := range defined.Methods() {
 		if method.Exported() {
 			k.add(object, method, false)
@@ -435,22 +457,23 @@ func exposureOf(carriers map[inventory.SymbolID][]carrier, reach map[inventory.S
 	return exposed
 }
 
-// typeNamesIn adds to held every type of the package at path that t spells, through
-// any composite type, a signature's parameters and results, a type argument and the
-// exported members of a struct or an interface with no name: an unexported member is
-// out of reach of code outside the package.
-func typeNamesIn(held map[*types.TypeName]bool, path string, t types.Type) {
-	(&typeNameWalk{held: held, path: path}).walk(t)
+// typeNamesIn adds to held every type that t spells, through any composite type, a
+// signature's parameters, results and type parameters' constraints, a constraint's
+// terms, a type argument of a defined type or an alias, and the exported members of
+// a struct or an interface with no name, with an embedded field, whose exported
+// members are promoted: any other unexported member is out of reach of code outside
+// the package.
+func typeNamesIn(held map[*types.TypeName]bool, t types.Type) {
+	(&typeNameWalk{held: held}).walk(t)
 }
 
 // typeNameWalk is one [typeNamesIn] walk.
 type typeNameWalk struct {
 	held map[*types.TypeName]bool
-	path string
 }
 
 func (w *typeNameWalk) keep(name *types.TypeName) {
-	if name.Pkg() != nil && name.Pkg().Path() == w.path {
+	if name.Pkg() != nil {
 		w.held[name] = true
 	}
 }
@@ -460,11 +483,32 @@ func (w *typeNameWalk) walk(t types.Type) {
 	case *types.Alias:
 		w.keep(t.Obj())
 		w.walk(t.Rhs())
+		w.list(t.TypeArgs())
 	case *types.Named:
 		w.keep(t.Obj())
-		for arg := range t.TypeArgs().Types() {
-			w.walk(arg)
+		w.list(t.TypeArgs())
+	case *types.Signature:
+		for param := range t.TypeParams().TypeParams() {
+			w.walk(param.Constraint())
 		}
+		w.tuple(t.Params())
+		w.tuple(t.Results())
+	case *types.Union:
+		for term := range t.Terms() {
+			w.walk(term.Type())
+		}
+	case *types.Struct:
+		w.structFields(t)
+	case *types.Interface:
+		w.interfaceMembers(t)
+	default:
+		w.composite(t)
+	}
+}
+
+// composite walks the element, and a map's key, of a composite type with no name.
+func (w *typeNameWalk) composite(t types.Type) {
+	switch t := t.(type) {
 	case *types.Pointer:
 		w.walk(t.Elem())
 	case *types.Slice:
@@ -476,13 +520,12 @@ func (w *typeNameWalk) walk(t types.Type) {
 	case *types.Map:
 		w.walk(t.Key())
 		w.walk(t.Elem())
-	case *types.Signature:
-		w.tuple(t.Params())
-		w.tuple(t.Results())
-	case *types.Struct:
-		w.structFields(t)
-	case *types.Interface:
-		w.interfaceMembers(t)
+	}
+}
+
+func (w *typeNameWalk) list(args *types.TypeList) {
+	for arg := range args.Types() {
+		w.walk(arg)
 	}
 }
 
@@ -494,7 +537,7 @@ func (w *typeNameWalk) tuple(tuple *types.Tuple) {
 
 func (w *typeNameWalk) structFields(st *types.Struct) {
 	for field := range st.Fields() {
-		if field.Exported() {
+		if field.Exported() || field.Embedded() {
 			w.walk(field.Type())
 		}
 	}
