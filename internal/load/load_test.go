@@ -419,6 +419,26 @@ func TestLoadSelectsTheFileAConfiguredTagNames(t *testing.T) {
 	}
 }
 
+func TestLoadListsTheTestsOfAPlatformWhoseDefaultBinaryNeedsAnExternalLinker(t *testing.T) {
+	stableToolchain(t)
+	// ios/amd64 builds a position-independent binary by default, which only an
+	// external linker makes, and that needs cgo.
+	c := Configuration{ID: "ios-amd64", OS: "ios", Arch: "amd64", Origin: Derived}
+
+	got, err := loadScope(t.Context(), fixtureScope(t, "clean"), c)
+	if err != nil {
+		t.Fatalf("Load(testdata/clean, %s) = _, %v, want no error", c.ID, err)
+	}
+	want := []string{
+		"example.com/clean",
+		"example.com/clean [example.com/clean.test]",
+		"example.com/clean_test [example.com/clean.test]",
+	}
+	if ids := packageIDs(got); !slices.Equal(ids, want) {
+		t.Errorf("Load(testdata/clean, %s) package ids = %v, want %v", c.ID, ids, want)
+	}
+}
+
 func TestLoadIsRepeatable(t *testing.T) {
 	stableToolchain(t)
 	first := loadFixture(t, "cgo")

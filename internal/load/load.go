@@ -189,14 +189,18 @@ type toolchain struct {
 	overlay   string
 }
 
-// goflags is the GOFLAGS every go command of the load runs under: the default of
-// a flag every build command has, which no go env file can then replace (cmd/go
-// internal/cfg Getenv reads an empty GOFLAGS from it), and the overlay. GOFLAGS
+// goflags is the GOFLAGS every go command of the load runs under: the defaults of
+// flags every build command has, which no go env file can then replace (cmd/go
+// internal/cfg Getenv reads an empty GOFLAGS from it), and the overlay. The build
+// mode is exe, which every platform links internally where it links internally at
+// all: a load links nothing, and under the default mode a platform whose default
+// binary is position-independent and links only externally, ios/amd64, refuses to
+// list a command or a test binary with cgo disabled ([matrix.1]). GOFLAGS
 // reaches every go command go/packages starts, the release-tags query too, which
 // takes no build flags; one without the flag ignores it (cmd/go internal/base
 // SetFromGOFLAGS). A path holding a space is quoted, as GOFLAGS splits words.
 func (tc toolchain) goflags() (string, error) {
-	flags := "GOFLAGS=-modcacherw=false"
+	flags := "GOFLAGS=-modcacherw=false -buildmode=exe"
 	switch {
 	case tc.overlay == "":
 		return flags, nil

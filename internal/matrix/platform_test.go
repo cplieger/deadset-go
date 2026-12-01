@@ -3,6 +3,7 @@ package matrix
 import (
 	"go/build"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/deadset-go/v2/internal/buildconstraint"
@@ -42,6 +43,37 @@ func TestAliasAnswersTheNameAnOperatingSystemGrewOutOf(t *testing.T) {
 			write(t, filepath.Join(dir, "probe.go"), []byte("//go:build "+tc.tag+"\n\npackage probe\n"))
 			if got := selectsProbe(t, dir, "probe.go", "os", tc.system); got != tc.want {
 				t.Errorf("the toolchain selects a %q file under %s = %t, want %t", tc.tag, tc.system, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnOperatingSystemPairsWithAnArchitectureTheLoadLists(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		host   load.Configuration
+		system string
+		want   string
+	}{
+		{name: "ios_on_an_arm64_host", host: load.Configuration{ID: "linux-arm64", OS: "linux", Arch: "arm64"}, system: "ios", want: "ios-amd64"},
+		{name: "ios_on_an_amd64_host", host: load.Configuration{ID: "linux-amd64", OS: "linux", Arch: "amd64"}, system: "ios", want: "ios-amd64"},
+		{name: "android_on_an_amd64_host", host: load.Configuration{ID: "linux-amd64", OS: "linux", Arch: "amd64"}, system: "android", want: "android-arm64"},
+		{name: "android_on_an_arm64_host", host: load.Configuration{ID: "darwin-arm64", OS: "darwin", Arch: "arm64"}, system: "android", want: "android-arm64"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			configurations := configurationsOf(&tc.host, atomSet{OS: []string{tc.system}})
+			ids := make([]string, len(configurations))
+			for i := range configurations {
+				ids[i] = configurations[i].ID
+			}
+			if want := []string{tc.host.ID, tc.want}; !slices.Equal(ids, want) {
+				t.Errorf("configurationsOf(%s, %s) = %v, want %v", tc.host.ID, tc.system, ids, want)
 			}
 		})
 	}

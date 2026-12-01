@@ -47,6 +47,46 @@ func TestPlatformsAreTheToolchainsOwnList(t *testing.T) {
 	}
 }
 
+// TestListsWithCgoDisabledIsTheToolchainsAnswer lists a package and its test
+// binary on every platform the toolchain builds, under the cgo and build-mode
+// settings every load runs with, and holds the table to which of them list.
+func TestListsWithCgoDisabledIsTheToolchainsAnswer(t *testing.T) {
+	t.Parallel()
+
+	dir := sandbox.Dir(t)
+	for name, content := range map[string]string{
+		"go.mod":        "module example.com/probe\n\ngo 1.27.0\n",
+		"probe.go":      "package probe\n",
+		"probe_test.go": "package probe\n\nimport \"testing\"\n\nfunc TestProbe(*testing.T) {}\n",
+	} {
+		if err := sandbox.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatalf("Setup: write %s: %v", name, err)
+		}
+	}
+
+	for _, system := range slices.Sorted(maps.Keys(platforms())) {
+		for _, arch := range platforms()[system] {
+			t.Run(system+"_"+arch, func(t *testing.T) {
+				t.Parallel()
+
+				cmd := exec.CommandContext(t.Context(), "go", "list", "-e", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", ".")
+				cmd.Dir = dir
+				cmd.Env = append(cmd.Environ(), "CGO_ENABLED=0", "GOOS="+system, "GOARCH="+arch,
+					"GOFLAGS=-buildmode=exe", "GOWORK=off", "GOPROXY=off")
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("Setup: go list on %s/%s: %v", system, arch, err)
+				}
+				refused := strings.TrimSpace(string(out))
+				if got, want := ListsWithCgoDisabled(system, arch), refused == ""; got != want {
+					t.Errorf("ListsWithCgoDisabled(%q, %q) = %t, want %t: the toolchain reported %q",
+						system, arch, got, want, refused)
+				}
+			})
+		}
+	}
+}
+
 // TestEveryReservedNameConstrainsAFileByItsName reads the platform names a
 // second way, through the toolchain's own file matching: a name the tables hold
 // constrains a file that ends with it, and a name they do not hold constrains

@@ -173,6 +173,25 @@ func digits(s string) bool {
 	return true
 }
 
+// externalOnly is every platform of the list the toolchain links only through an
+// external linker, whatever the build mode, which needs cgo: with cgo disabled it
+// refuses to list a command or a test binary for one (cmd/go internal/load
+// LinkerDeps, internal/platform MustLinkExternal).
+const externalOnly = `
+android/386
+android/amd64
+android/arm
+ios/arm64
+`
+
+// ListsWithCgoDisabled reports whether the toolchain builds the platform and lists
+// every package of it, a command and a test binary included, with cgo disabled
+// under the exe build mode, as every load reads a configuration.
+func ListsWithCgoDisabled(system, arch string) bool {
+	return slices.Contains(platforms()[system], arch) &&
+		!slices.Contains(strings.Fields(externalOnly), system+pairSeparator+arch)
+}
+
 // ArchitecturesOf is every architecture the toolchain builds the operating system
 // for, sorted, and none for a system it builds nothing for.
 func ArchitecturesOf(system string) []string { return slices.Clone(platforms()[system]) }
