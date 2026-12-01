@@ -1,0 +1,19 @@
+One package that panics with an any-typed value, beside a generic type whose
+String method returns its type parameter and which is instantiated only with
+int, so no value of it has a String() string method the runtime's panic printer
+calls. The class retains nothing.
+
+-- go.mod --
+module example.com/uninstantiated
+
+go 1.27.1
+-- uninstantiated.go --
+package uninstantiated
+
+type msg[T any] struct{ v T }
+
+func (m msg[T]) String() T { return m.v }
+
+func Run(x any) { panic(x) }
+
+func Size() int { return msg[int]{v: 1}.v }

@@ -1,0 +1,39 @@
+One package that panics with a value of a type parameter whose constraint is a
+union with an interface term, instantiated with one type, beside a type outside
+that union.
+
+-- go.mod --
+module example.com/union
+
+go 1.27.1
+-- union.go --
+package union
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// signed is the signed integers the union names through an interface term.
+type signed interface{ ~int | ~int64 }
+
+// integer is a union of an interface term and a type term.
+type integer interface{ signed | ~uint }
+
+// code is a status the command can panic with through the union.
+type code int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+// quiet is outside the union.
+type quiet string
+
+// String is called only by a test.
+func (q quiet) String() string { return "quiet " + string(q) }
+
+func fail[T integer](v T) { panic(v) }
+
+func Run() { fail(code(2)) }
+
+func Other() { fmt.Println(string(quiet("a"))) }

@@ -328,6 +328,8 @@ func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 		{archive: "panic-printer-unnamed-struct.txtar", want: qualify("example.com/unnamed", "inner", "Error")},
 		{archive: "panic-printer-interface-argument.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
 		{archive: "panic-printer-type-argument.txtar", want: qualify("example.com/typeargs", "code", "String")},
+		{archive: "panic-printer-generic-uninstantiated.txtar"},
+		{archive: "panic-printer-union-constraint.txtar", want: qualify("example.com/union", "code", "String")},
 		{archive: "panic-printer-type-parameter-pointer.txtar", want: qualify("example.com/typepointer", "code", "String")},
 		{archive: "panic-printer-generic-conversion.txtar", want: qualify("example.com/genericconv", "mark", "String")},
 		{archive: "panic-printer-error-precedence.txtar", want: qualify("example.com/precedence", "first", "Error")},

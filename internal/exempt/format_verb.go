@@ -265,7 +265,9 @@ type candidateSet struct {
 	held []panicCandidate
 }
 
-// add holds t, unless it is nil, an interface, a type parameter or held already.
+// add holds t, unless it is nil, an interface, a type parameter, held already, or a
+// generic type not instantiated or instantiated with its methods' own receiver type
+// parameters, whose methods are judged at each instantiation instead.
 func (c *candidateSet) add(t types.Type) {
 	if t == nil || types.IsInterface(t) || c.seen.At(t) != nil {
 		return
@@ -273,11 +275,41 @@ func (c *candidateSet) add(t types.Type) {
 	if _, isParam := t.(*types.TypeParam); isParam {
 		return
 	}
+	if named, isNamed := t.(*types.Named); isNamed && genericForm(named) {
+		return
+	}
 	c.seen.Set(t, true)
 	pointer := types.NewPointer(t)
 	c.held = append(c.held, panicCandidate{t: t, forms: [2]candidateForm{
 		{t: t, set: types.NewMethodSet(t)}, {t: pointer, set: types.NewMethodSet(pointer)},
 	}})
+}
+
+// genericForm reports whether named is a generic type written without type
+// arguments, or with the receiver type parameters of one of its methods, the form a
+// method's receiver spells it in.
+func genericForm(named *types.Named) bool {
+	args := named.TypeArgs()
+	if named.TypeParams().Len() > args.Len() {
+		return true
+	}
+	if args.Len() == 0 {
+		return false
+	}
+	for m := range named.Origin().Methods() {
+		params := m.Signature().RecvTypeParams()
+		if params.Len() != args.Len() {
+			continue
+		}
+		receiver := true
+		for i := range args.Len() {
+			receiver = receiver && args.At(i) == params.At(i)
+		}
+		if receiver {
+			return true
+		}
+	}
+	return false
 }
 
 // addPackage holds every type one package declares, every instantiated type it
@@ -357,13 +389,20 @@ func inTypeSet(iface *types.Interface, t types.Type) bool {
 }
 
 // inTerm reports whether t is in the type set of one embedded element of a
-// constraint: an interface, a union or a single type.
+// constraint: an interface, a union, whose terms may be interfaces themselves, or a
+// single type.
 func inTerm(embedded, t types.Type) bool {
 	switch u := embedded.Underlying().(type) {
 	case *types.Interface:
 		return inTypeSet(u, t)
 	case *types.Union:
 		for term := range u.Terms() {
+			if sub, isInterface := term.Type().Underlying().(*types.Interface); isInterface {
+				if inTypeSet(sub, t) {
+					return true
+				}
+				continue
+			}
 			if termHolds(term.Tilde(), term.Type(), t) {
 				return true
 			}
