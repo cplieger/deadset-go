@@ -156,7 +156,12 @@ func (f *configuredFlags) conflictingTarget(scoped string) error {
 		return nil
 	}
 	abs, err := filepath.Abs(*f.target)
-	if err != nil || filepath.Clean(abs) == filepath.Clean(scoped) {
+	if err != nil {
+		return nil
+	}
+	given, givenErr := os.Stat(abs)
+	target, targetErr := os.Stat(scoped)
+	if givenErr != nil || targetErr != nil || os.SameFile(given, target) {
 		return nil
 	}
 	return fmt.Errorf("--target names %s and the scope document names %s as the target: name one, or the same directory", abs, scoped)

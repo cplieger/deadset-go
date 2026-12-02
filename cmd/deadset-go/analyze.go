@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -352,27 +354,52 @@ func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p
 }
 
 // baselineLease takes the exclusive lease suppression.md names for a baseline write,
-// on the lock file beside the document at path, its name followed by .lock, so the
-// read of the rows another scheme's writer keeps and the replacement of the document
-// are one step against every other writer that takes it. A platform with no advisory
-// file lock writes without one, as suppression.md states. It returns the release.
+// on the lock file [baselineLockPath] names outside the target, so the read of the
+// rows another scheme's writer keeps and the replacement of the document are one
+// step against every other writer that takes it, and no lock file sits beside a
+// committed baseline. Where no user cache directory resolves, or the platform has no
+// advisory file lock, the write takes none, as suppression.md states. It returns the
+// release.
 func baselineLease(ctx context.Context, path string) (func(), error) {
-	absolute, err := filepath.Abs(path)
+	lock, err := baselineLockPath(path)
 	if err != nil {
-		return nil, fmt.Errorf("resolve the baseline %s: %w", path, err)
+		return func() {}, nil
 	}
-	lease, err := filesafe.AcquireLease(ctx, absolute+baselineLockSuffix)
+	if made := os.MkdirAll(filepath.Dir(lock), 0o700); made != nil {
+		return nil, fmt.Errorf("create the directory of the baseline lock file %s: %w", lock, made)
+	}
+	lease, err := filesafe.AcquireLease(ctx, lock)
 	switch {
 	case errors.Is(err, errors.ErrUnsupported):
 		return func() {}, nil
+	case errors.Is(err, filesafe.ErrModeTooOpen), errors.Is(err, filesafe.ErrNotOwned),
+		errors.Is(err, filesafe.ErrSymlinkTarget), errors.Is(err, filesafe.ErrNotRegular):
+		return nil, fmt.Errorf("the baseline lock file %s is not a regular file this user owns with mode 0600 (%w): delete it and write the baseline again", lock, err)
 	case err != nil:
-		return nil, fmt.Errorf("take the lease on the baseline %s: %w", path, err)
+		return nil, fmt.Errorf("take the lease on the baseline lock file %s for %s: %w", lock, path, err)
 	}
 	return func() { _ = lease.Close() }, nil
 }
 
-// baselineLockSuffix follows a baseline document's name to name its lock file.
-const baselineLockSuffix = ".lock"
+// baselineLockPath is the lock file of the baseline at path, as suppression.md names
+// it: the lowercase hex SHA-256 of the baseline's absolute path, its directory's
+// symbolic links resolved, followed by .lock, in deadset/baseline-locks under the
+// user cache directory.
+func baselineLockPath(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if dir, linkErr := filepath.EvalSymlinks(filepath.Dir(absolute)); linkErr == nil {
+		absolute = filepath.Join(dir, filepath.Base(absolute))
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(absolute))
+	return filepath.Join(cache, "deadset", "baseline-locks", hex.EncodeToString(sum[:])+".lock"), nil
+}
 
 // verdict names on stderr what the report holds that a reader acts on, and returns
 // the code the Contract's table gives the report.

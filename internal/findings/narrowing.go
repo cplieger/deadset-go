@@ -112,13 +112,16 @@ func (in *pass) rootWithheld(found *Finding) bool {
 }
 
 // rootPending is every narrowing finding of skipped a configured root withheld that
-// a pending evaluation may carry ([pass.evaluate]): one the severity map leaves
-// reported and no record claims, as [pass.reportable] keeps a finding.
+// a pending evaluation may carry ([pass.evaluate]): one the run without the root
+// would report, which no dial withholds, the severity dial and the minimum
+// confidence, and no record claims, as [pass.reportable] keeps a finding. Any other
+// leaves its edge side live, as it does with no root.
 func (in *pass) rootPending(skipped []Finding, ledger *core.Ledger) []Finding {
+	least := in.Config.Analysis.MinConfidence
 	var held []Finding
 	for i := range skipped {
 		found := &skipped[i]
-		if found.byRoot && found.Severity != vocab.Allow && !ledger.Withheld(in.ledgerFinding(found)) {
+		if found.byRoot && !in.dialed.withholds(found, least) && !ledger.Withheld(in.ledgerFinding(found)) {
 			held = append(held, *found)
 		}
 	}

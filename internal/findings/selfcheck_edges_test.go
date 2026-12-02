@@ -198,6 +198,36 @@ func TestEvaluateKeepsARootWithheldNarrowingCandidateDeadOnItsEdge(t *testing.T)
 	}
 }
 
+// A narrowing candidate below the minimum confidence leaves its edge side live
+// whether or not a root is configured: the root withholds no evidence, so the side
+// reads as it does without the root, and the merge resolves the paired side alike.
+func TestEvaluateReadsABelowMinimumNarrowingSideAlikeWithAndWithoutARoot(t *testing.T) {
+	t.Parallel()
+	unseen := func(in *pass) ([]draft, error) {
+		found, err := unnecessaryExport(in)
+		for i := range found {
+			found[i].unseen = true
+		}
+		return found, err
+	}
+	state := func(patterns []string) state {
+		resolved := applicationConfig()
+		resolved.Roots.Patterns = patterns
+		result := computed(t, edged(t, "selfcheck-edges.txtar", resolved), map[vocab.Code]Emitter{vocab.UnnecessaryExport: unseen})
+		for i := range result.Evaluations {
+			if one := result.Evaluations[i]; one.Edge == "wire/Local" {
+				return one.State
+			}
+		}
+		t.Fatalf("Evaluate() under roots %v published no record for wire/Local", patterns)
+		return ""
+	}
+	without, with := state(nil), state([]string{"go://example.com/elsewhere#Gone"})
+	if without != stateLive || with != without {
+		t.Errorf("the wire/Local side reads %q without a root and %q with one, want %q for both: the candidate is below the minimum", without, with, stateLive)
+	}
+}
+
 func TestEvaluateReadsOnlyItsOwnSideOfEveryEdge(t *testing.T) {
 	t.Parallel()
 	in := edged(t, "selfcheck-edges.txtar", applicationConfig())
