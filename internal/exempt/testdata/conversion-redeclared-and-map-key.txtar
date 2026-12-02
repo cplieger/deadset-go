@@ -5,7 +5,9 @@ increment, a store through a type parameter constrained to that map type, a
 literal of such a type parameter's type and of type parameters constrained to a
 slice, an array and a struct type, and a range clause assigning into an
 index expression in its key and its value position, beside a type whose value
-only a short variable declaration declares.
+only a short variable declaration declares, and a type a literal of a type
+parameter would convert only through a map type the constraint's intersection
+leaves out.
 The conversion set holds every store, so interface-satisfaction retains their
 Count methods, and not the last type's.
 
@@ -59,6 +61,10 @@ type structed struct{ n int }
 
 func (s structed) Count() int { return s.n }
 
+type impossible struct{ n int }
+
+func (i impossible) Count() int { return i.n }
+
 type plain struct{ n int }
 
 func (p plain) Count() int { return p.n }
@@ -68,6 +74,13 @@ func put[M ~map[Counter]int](m M) { m[generic{n: 5}] = 1 }
 func made[M ~map[Counter]int]() M { return M{literal{n: 8}: 1} }
 
 func mkSlice[S ~[]Counter]() S { return S{sliced{n: 9}} }
+
+func both[M interface {
+	~map[any]int | ~map[Counter]int
+	~map[any]int
+}]() M {
+	return M{impossible{n: 12}: 1}
+}
 
 func mkArray[A ~[1]Counter]() A { return A{arrayed{n: 10}} }
 
@@ -80,6 +93,7 @@ func Store(m map[Counter]int) int {
 	m[keyed{n: 2}] = 1
 	m[bumped{n: 3}]++
 	put(m)
+	_ = both[map[any]int]()
 	for _, c := range mkSlice[[]Counter]() {
 		m[c]++
 	}

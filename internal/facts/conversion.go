@@ -280,11 +280,19 @@ func mapTypes(t types.Type) []*types.Map {
 }
 
 // termTypes is the underlying type of t, and for a type parameter the underlying
-// type of each type term its constraint permits, once per constraint visited.
+// type of each type term in its constraint's type set ([termSet]). Where that set
+// cannot be computed it is every term the constraint names, so a conversion it
+// may make is recorded.
 func termTypes(t types.Type) []types.Type {
 	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
-		var terms []types.Type
-		collectTerms(param.Constraint(), make(map[types.Type]bool), &terms)
+		terms, unrestricted, computed := termSet(param.Constraint(), make(map[types.Type]bool))
+		if !computed {
+			terms = nil
+			collectTerms(param.Constraint(), make(map[types.Type]bool), &terms)
+		}
+		if unrestricted {
+			return nil
+		}
 		return terms
 	}
 	if u := gotypes.Underlying(t); u != nil {
@@ -293,8 +301,60 @@ func termTypes(t types.Type) []types.Type {
 	return nil
 }
 
-// collectTerms appends the underlying types one constraint element permits: an
-// interface's embedded elements, a union's terms and a single type.
+// termSet is the underlying type of each term of one constraint element's type set:
+// an interface's embedded elements intersect, a union's terms join, and a single
+// type is its underlying type. It reports unrestricted where the element embeds no
+// term, and not computed where it meets itself.
+func termSet(t types.Type, visiting map[types.Type]bool) (terms []types.Type, unrestricted, computed bool) {
+	if t == nil || visiting[t] {
+		return nil, false, false
+	}
+	visiting[t] = true
+	defer delete(visiting, t)
+	switch u := t.Underlying().(type) {
+	case *types.Interface:
+		unrestricted = true
+		for embedded := range u.EmbeddedTypes() {
+			next, all, ok := termSet(embedded, visiting)
+			switch {
+			case !ok:
+				return nil, false, false
+			case all:
+			case unrestricted:
+				terms, unrestricted = next, false
+			default:
+				terms = intersected(terms, next)
+			}
+		}
+		return terms, unrestricted, true
+	case *types.Union:
+		for term := range u.Terms() {
+			next, all, ok := termSet(term.Type(), visiting)
+			if !ok || all {
+				return nil, all, ok
+			}
+			terms = append(terms, next...)
+		}
+		return terms, false, true
+	default:
+		return []types.Type{u}, false, true
+	}
+}
+
+// intersected is each type of a that is identical to a type of b.
+func intersected(a, b []types.Type) []types.Type {
+	var kept []types.Type
+	for _, x := range a {
+		if slices.ContainsFunc(b, func(y types.Type) bool { return types.Identical(x, y) }) {
+			kept = append(kept, x)
+		}
+	}
+	return kept
+}
+
+// collectTerms appends the underlying types one constraint element names: an
+// interface's embedded elements, a union's terms and a single type, the superset
+// [termTypes] falls back to.
 func collectTerms(t types.Type, seen map[types.Type]bool, terms *[]types.Type) {
 	if t == nil || seen[t] {
 		return

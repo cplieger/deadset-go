@@ -1,0 +1,35 @@
+One module whose package p declares a struct type in ordinary Go and its String
+method in a file that imports "C", which the load reads in a second check, and
+whose package w embeds that type in a struct it panics with. The embedded field
+is read, because the runtime prints the panic through the String method it
+promotes.
+
+-- go.mod --
+module example.com/cgofield
+
+go 1.27.1
+-- p/inner.go --
+package p
+
+// Inner carries a number.
+type Inner struct{ N int }
+-- p/inner_c.go --
+package p
+
+/*
+#include <stdlib.h>
+*/
+import "C"
+
+import "strconv"
+
+// String spells the number through C.
+func (i Inner) String() string { return strconv.Itoa(i.N + int(C.abs(0))) }
+-- w/w.go --
+package w
+
+import "example.com/cgofield/p"
+
+type W struct{ p.Inner }
+
+func Run() { panic(W{Inner: p.Inner{N: 1}}) }

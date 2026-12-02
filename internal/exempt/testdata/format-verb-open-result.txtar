@@ -1,0 +1,20 @@
+One package that prints a value of a generic type whose String method returns a
+type parameter constrained to ~int, so no instantiation implements fmt.Stringer.
+The formatting walk records no call of that String method.
+
+-- go.mod --
+module example.com/openresult
+
+go 1.27.1
+-- openresult.go --
+package openresult
+
+import "fmt"
+
+type num[T ~int] struct{ v T }
+
+func (n num[T]) String() T { return n.v }
+
+func show[T ~int](n num[T]) { fmt.Println(n) }
+
+func Run() { show(num[int]{v: 1}) }

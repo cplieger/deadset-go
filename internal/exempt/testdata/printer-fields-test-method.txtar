@@ -1,0 +1,31 @@
+One package whose production code writes a struct embedding a type whose only
+String method a test file declares. The embedded field's read is test evidence,
+so a production run does not count it.
+
+-- go.mod --
+module example.com/testmethod
+
+go 1.27.1
+-- w.go --
+package testmethod
+
+type inner struct{ n int }
+
+type W struct{ inner }
+
+func Make() W { return W{inner: inner{n: 1}} }
+-- w_test.go --
+package testmethod
+
+import (
+	"strconv"
+	"testing"
+)
+
+func (i inner) String() string { return strconv.Itoa(i.n) }
+
+func TestString(t *testing.T) {
+	if Make().String() != "1" {
+		t.Fatal("no")
+	}
+}

@@ -221,6 +221,9 @@ func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testin
 			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its store", archive, ref)
 		}
 	}
+	if ref := "go://example.com/redeclared#impossible.Count"; got[ref] {
+		t.Errorf("InterfaceSatisfactionDetector(%s) retained %s, which only a map type the constraint's intersection excludes would convert", archive, ref)
+	}
 	if ref := "go://example.com/redeclared#plain.Count"; got[ref] {
 		t.Errorf("InterfaceSatisfactionDetector(%s) retained %s, which no value reaches an interface through", archive, ref)
 	}
