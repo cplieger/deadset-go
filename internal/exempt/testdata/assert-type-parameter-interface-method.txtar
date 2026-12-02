@@ -1,0 +1,37 @@
+The program of the corpus fixture type-assertion-to-a-type-parameter-tests-for-an-interface-method.
+
+-- go.mod --
+module example.com/tpifacemethod
+
+go 1.27.1
+-- main.go --
+// Command target tells which values satisfy runner.
+package main
+
+// runner is the interface the helper is instantiated with.
+type runner interface{ Run() }
+
+// item satisfies runner.
+type item struct{}
+
+// Run makes item a runner.
+func (item) Run() { println("run") }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func is[T any](x any) bool {
+	_, ok := x.(T)
+	return ok
+}
+
+func main() {
+	println(is[runner](item{}), is[runner](0))
+	println(counter{n: 1}.count())
+}

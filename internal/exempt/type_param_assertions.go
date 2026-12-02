@@ -21,22 +21,28 @@ import (
 // depth, read alike. A package whose source the load cannot read whole, or whose
 // origin it does not know, counts as one that does. Each instantiation decides what
 // such an assertion asserts, so any type may answer it with any of its methods.
-func typeParamAssertionOf(in *Program) (*types.Package, bool) {
+// A program a file of the target is run as on its own that the load never read
+// ([load.Result.UnreadPrograms]) counts as writing one, since nothing rules it out.
+// The answer names where the assertion stands.
+func typeParamAssertionOf(in *Program) (string, bool) {
+	if len(in.Result.UnreadPrograms) > 0 {
+		return "the unread program " + in.Resolve.Positions().Relative(in.Result.UnreadPrograms[0]), true
+	}
 	program, found := programAssertsTypeParam(in)
 	if found != nil {
-		return found, true
+		return found.Path(), true
 	}
 	std := stdAssertions{sources: in.sources, known: make(map[string]bool)}
 	roots, found := ownInstantiations(in, &std, program)
 	if found != nil {
-		return found, true
+		return found.Path(), true
 	}
 	for _, pkg := range dependencies(roots, program) {
 		if dependencyAssertsTypeParam(in, &std, program, pkg) {
-			return pkg, true
+			return pkg.Path(), true
 		}
 	}
-	return nil, false
+	return "", false
 }
 
 // ownInstantiations is the packages the program's packages and its programs run on
@@ -67,10 +73,16 @@ func ownInstantiations(in *Program, std *stdAssertions, program map[*types.Packa
 	return roots, nil
 }
 
-// programAssertsTypeParam is the program's packages, and the first of them whose
-// source writes such an assertion, nil where none does.
+// programAssertsTypeParam is the program's packages, the checked packages of its
+// programs run on their own among them, and the first of its packages whose source
+// writes such an assertion, nil where none does.
 func programAssertsTypeParam(in *Program) (map[*types.Package]bool, *types.Package) {
 	program := make(map[*types.Package]bool)
+	for _, run := range in.Result.Programs {
+		if run.Package != nil {
+			program[run.Package] = true
+		}
+	}
 	var found *types.Package
 	for _, p := range in.Facts.Program() {
 		if p.Types == nil || p.TypesInfo == nil {
@@ -244,20 +256,26 @@ func (s *stdAssertions) instantiated(info *types.Info, program map[*types.Packag
 
 // instanceAsserts reports whether one instantiated generic of the standard library
 // asserts so: a function other than the two a call answers ([answeredAtCall]), and a
-// type any method of which does.
+// type any method of which does ([stdAssertions.typeAsserts]).
 func (s *stdAssertions) instanceAsserts(obj types.Object) bool {
 	switch obj := obj.(type) {
 	case *types.Func:
 		return !answeredAtCall(obj) && s.asserts(obj, nil)
 	case *types.TypeName:
 		named, isNamed := types.Unalias(obj.Type()).(*types.Named)
-		if !isNamed {
-			return false
-		}
-		for m := range named.Origin().Methods() {
-			if s.asserts(m, nil) {
-				return true
-			}
+		return isNamed && s.typeAsserts(named)
+	}
+	return false
+}
+
+// typeAsserts reports whether a method of one generic type's origin asserts so, one
+// it promotes from an embedded field included, its pointer's method set read so that
+// a method of either receiver counts.
+func (s *stdAssertions) typeAsserts(named *types.Named) bool {
+	set := types.NewMethodSet(types.NewPointer(named.Origin()))
+	for sel := range set.Methods() {
+		if fn, isFunc := sel.Obj().(*types.Func); isFunc && fn.Pkg() != nil && s.asserts(fn.Origin(), nil) {
+			return true
 		}
 	}
 	return false
@@ -307,19 +325,37 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 
 // passesOn reports whether one generic body forwards to a generic that asserts so:
 // a generic function it instantiates with a type argument built from a type
-// parameter, or a method, by a call, a value or an expression, of a generic type it
-// instantiates so, each followed to its declaration.
+// parameter, a method, by a call, a value or an expression, of a generic type it
+// instantiates so, and a generic type it instantiates so any method of which does,
+// the value it builds being one a caller may call the method on ([stdAssertions.typeAsserts]).
 func (s *stdAssertions) passesOn(body *ast.BlockStmt, source *load.Source) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if id, isIdent := n.(*ast.Ident); isIdent && !found {
 			if callee, forwards := forwardedTo(source.Info, id); forwards {
 				found = s.asserts(callee, source)
+			} else if named, instantiates := openTypeInstance(source.Info, id); instantiates {
+				found = s.typeAsserts(named)
 			}
 		}
 		return !found
 	})
 	return found
+}
+
+// openTypeInstance is the generic type one identifier instantiates with a type
+// argument built from a type parameter, and false for any other identifier.
+func openTypeInstance(info *types.Info, id *ast.Ident) (*types.Named, bool) {
+	inst, instantiated := info.Instances[id]
+	if !instantiated {
+		return nil, false
+	}
+	name, isType := info.Uses[id].(*types.TypeName)
+	if !isType || name.Pkg() == nil || !slices.ContainsFunc(slices.Collect(inst.TypeArgs.Types()), openType) {
+		return nil, false
+	}
+	named, isNamed := types.Unalias(name.Type()).(*types.Named)
+	return named, isNamed
 }
 
 // forwardedTo is the generic one identifier of a generic body forwards to, its
@@ -377,14 +413,14 @@ func declaredOn(source *load.Source, d *ast.FuncDecl, recv string) bool {
 	return (r == nil && recv == "") || (r != nil && receiverName(r.Type()) == recv)
 }
 
-// retainEveryMethod appends, for an assertion to a type parameter that pkg's source
-// writes, every method of every defined type the program declares, every embedded
+// retainEveryMethod appends, for an assertion to a type parameter written where
+// where says, every method of every defined type the program declares, every embedded
 // field a method can be promoted through, and every method of an interface embedded
 // in a struct, which a promoted call dispatches through. Each is held whatever else is
 // live, with production standing wherever it or the assertion is written: the
 // instantiation decides the interface, so no method set can be ruled out.
-func retainEveryMethod(in *Program, pkg *types.Package, retained []Exemption) ([]Exemption, error) {
-	detail := "asserts what each instantiation of a type-parameter assertion in " + pkg.Path() + " decides"
+func retainEveryMethod(in *Program, where string, retained []Exemption) ([]Exemption, error) {
+	detail := "asserts what each instantiation of a type-parameter assertion in " + where + " decides"
 	for _, member := range declaredMembers(in) {
 		id, inventoried := in.Resolve.Object(member)
 		if !inventoried {
@@ -402,73 +438,96 @@ func retainEveryMethod(in *Program, pkg *types.Package, retained []Exemption) ([
 	return retained, nil
 }
 
-// declaredMembers is every method of a defined type that is no interface a package
-// of the target declares, generic ones included, and the members every struct type
-// the target's syntax writes contributes ([literalStructMembers]).
+// declaredMembers is, each once, every method a defined type a package of the target
+// declares, an interface's included, generic ones included, and the members every
+// struct type the target's syntax writes contributes ([literalStructMembers]).
 func declaredMembers(in *Program) []types.Object {
-	var members []types.Object
+	walk := memberWalk{seen: make(map[types.Type]bool), held: make(map[types.Object]bool)}
 	for _, p := range in.Facts.Packages() {
 		if p.Types == nil {
 			continue
 		}
-		members = definedMethods(p.Types.Scope(), members)
-		members = literalStructMembers(p, in.Facts.Files(p), members)
+		walk.definedMethods(p.Types.Scope())
+		walk.literalStructMembers(p, in.Facts.Files(p))
 	}
-	return members
+	return walk.members
 }
 
-// definedMethods appends every method of every defined type that is no interface one
-// package scope declares.
-func definedMethods(scope *types.Scope, members []types.Object) []types.Object {
+// memberWalk collects the members [declaredMembers] answers, each object once and
+// each type's structure once, so struct types that share a type through aliases and
+// pointers are walked in time linear in the types.
+type memberWalk struct {
+	seen    map[types.Type]bool
+	held    map[types.Object]bool
+	members []types.Object
+}
+
+// add keeps one member, once.
+func (w *memberWalk) add(member types.Object) {
+	if !w.held[member] {
+		w.held[member] = true
+		w.members = append(w.members, member)
+	}
+}
+
+// definedMethods keeps every method of every defined type one package scope
+// declares, and every method an interface it declares states, which a type-parameter
+// assertion may test for and a promoted call may dispatch through.
+func (w *memberWalk) definedMethods(scope *types.Scope) {
 	for _, name := range scope.Names() {
 		obj, declared := scope.Lookup(name).(*types.TypeName)
 		if !declared || obj.IsAlias() {
 			continue
 		}
-		if named, isNamed := obj.Type().(*types.Named); isNamed && !types.IsInterface(named) {
-			for m := range named.Methods() {
-				members = append(members, m)
+		named, isNamed := obj.Type().(*types.Named)
+		if !isNamed {
+			continue
+		}
+		if iface, isInterface := named.Underlying().(*types.Interface); isInterface {
+			for m := range iface.ExplicitMethods() {
+				w.add(m)
 			}
+			continue
+		}
+		for m := range named.Methods() {
+			w.add(m)
 		}
 	}
-	return members
 }
 
-// literalStructMembers appends, for every struct type one package's files write, a
+// literalStructMembers keeps, for every struct type one package's files write, a
 // defined type's own and a variable's, a result's or an alias's alike, its promotion
-// members ([structMembers]), and for one outside a type definition every field too:
-// a type assertion compares such a struct by identity, field names included, with
-// whatever struct type an instantiation names.
-func literalStructMembers(p *packages.Package, files []*ast.File, members []types.Object) []types.Object {
+// members ([memberWalk.structMembers]), and for one outside a type definition every
+// field too: a type assertion compares such a struct by identity, field names
+// included, with whatever struct type an instantiation names.
+func (w *memberWalk) literalStructMembers(p *packages.Package, files []*ast.File) {
 	if p.TypesInfo == nil {
-		return members
+		return
 	}
 	for _, f := range files {
 		defined := definedStructs(f)
 		ast.Inspect(f, func(n ast.Node) bool {
 			if node, isStruct := n.(*ast.StructType); isStruct {
-				members = writtenStructMembers(p.TypesInfo, node, defined[node], members)
+				w.writtenStructMembers(p.TypesInfo, node, defined[node])
 			}
 			return true
 		})
 	}
-	return members
 }
 
-// writtenStructMembers appends what one struct type the syntax writes contributes:
-// its promotion members, and every field where it is no type definition's.
-func writtenStructMembers(info *types.Info, node *ast.StructType, defined bool, members []types.Object) []types.Object {
+// writtenStructMembers keeps what one struct type the syntax writes contributes: its
+// promotion members, and every field where it is no type definition's.
+func (w *memberWalk) writtenStructMembers(info *types.Info, node *ast.StructType, defined bool) {
 	st, typed := info.TypeOf(node).(*types.Struct)
 	if !typed {
-		return members
+		return
 	}
-	members = structMembers(st, members)
+	w.structMembers(st)
 	if !defined {
 		for field := range st.Fields() {
-			members = append(members, field)
+			w.add(field)
 		}
 	}
-	return members
 }
 
 // definedStructs is the struct type of every type definition one file writes, which
@@ -486,27 +545,31 @@ func definedStructs(f *ast.File) map[*ast.StructType]bool {
 	return held
 }
 
-// structMembers appends, for a struct type and each struct type literal its fields
+// structMembers keeps, for a struct type and each struct type literal its fields
 // hold through a pointer, a slice, an array, a map or a channel, every embedded field
-// and every method of an interface a field embeds. A defined type's fields are its
-// own declaration's.
-func structMembers(t types.Type, members []types.Object) []types.Object {
+// and every method of an interface a field embeds, visiting each type once. A
+// defined type's fields are its own declaration's.
+func (w *memberWalk) structMembers(t types.Type) {
 	u := types.Unalias(t)
+	if w.seen[u] {
+		return
+	}
+	w.seen[u] = true
 	if elem, holds := elementOf(u); holds {
-		return structMembers(elem, members)
+		w.structMembers(elem)
+		return
 	}
 	st, isStruct := u.(*types.Struct)
 	if !isStruct {
-		return members
+		return
 	}
 	for field := range st.Fields() {
 		if field.Embedded() {
-			members = append(members, field)
-			members = embeddedInterfaceMethods(field.Type(), members)
+			w.add(field)
+			w.embeddedInterfaceMethods(field.Type())
 		}
-		members = structMembers(field.Type(), members)
+		w.structMembers(field.Type())
 	}
-	return members
 }
 
 // elementOf is the element type of a pointer, a slice, an array, a map or a channel.
@@ -526,13 +589,12 @@ func elementOf(t types.Type) (types.Type, bool) {
 	return nil, false
 }
 
-// embeddedInterfaceMethods appends every method of the interface an embedded field's
+// embeddedInterfaceMethods keeps every method of the interface an embedded field's
 // type is, through which a call promoted from the struct dispatches.
-func embeddedInterfaceMethods(t types.Type, members []types.Object) []types.Object {
+func (w *memberWalk) embeddedInterfaceMethods(t types.Type) {
 	if iface, isInterface := t.Underlying().(*types.Interface); isInterface {
 		for m := range iface.Methods() {
-			members = append(members, m)
+			w.add(m)
 		}
 	}
-	return members
 }

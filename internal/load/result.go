@@ -60,6 +60,13 @@ type Result struct {
 	// and the files excluded for cgo, which no unit lists.
 	loaded []*packages.Package
 
+	// UnreadPrograms holds every file of package main below the target's units that
+	// the load neither compiled nor checked as a program, and that the ignore tag
+	// builds or no configuration of the toolchain's release can build
+	// ([loader.unreadPrograms]): a program a person can run whose code the run never
+	// read.
+	UnreadPrograms []string
+
 	// Hidden holds every entry with a source file's name that every toolchain read
 	// as absent in a directory holding a listed package or in a package directory of
 	// a unit, and Obscured the directory of each, and of each Go file there the run
@@ -399,7 +406,10 @@ func readSource(names scope.Root, p *packages.Package) *Source {
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Instances: make(map[*ast.Ident]types.Instance),
 	}
-	conf := types.Config{Importer: importer{pkg: p}, Error: func(error) { complete = false }}
+	conf := types.Config{Importer: importer{pkg: p}, Sizes: p.TypesSizes, Error: func(error) { complete = false }}
+	if p.Module != nil && p.Module.GoVersion != "" {
+		conf.GoVersion = "go" + p.Module.GoVersion
+	}
 	// The Error function above records an error and drops it: a package the
 	// configuration cannot fully check still answers what it resolved.
 	_, _ = conf.Check(p.PkgPath, fset, files, info)

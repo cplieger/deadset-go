@@ -240,3 +240,70 @@ func mainModuleVersion(pkgs []*packages.Package) string {
 	}
 	return ""
 }
+
+// unreadPrograms lists, sorted, every Go file below a unit of r, nested modules
+// included and no directory a module tree skips, other than a test file, that
+// declares package main, that no package the load holds compiles and no program
+// check read, and whose build constraint holds only under the ignore tag, mentions
+// it with other conditions, or holds under no setting of the toolchain's release: a
+// file such as tools/gen.go with //go:build ignore && !cgo, which go run builds by
+// name though no configuration reads it.
+func (l *loader) unreadPrograms(r *Result) []string {
+	read := make(map[string]bool)
+	all := slices.Concat(r.Packages, l.loaded)
+	for _, c := range r.Referencing() {
+		all = append(all, c.Packages...)
+	}
+	packages.Visit(all, nil, func(p *packages.Package) {
+		for _, file := range slices.Concat(p.GoFiles, p.CompiledGoFiles) {
+			read[filepath.Clean(file)] = true
+		}
+	})
+	for _, program := range r.Programs {
+		if program.File != nil {
+			read[filepath.Clean(r.Fset.Position(program.File.Package).Filename)] = true
+		}
+	}
+	seen := make(map[string]bool)
+	var found []string
+	for _, unit := range r.Units {
+		tree := treeAt(unit.Dir)
+		enters := func(dir string) bool { return !tree.Skips(dir) }
+		// The visit returns no error, so neither does the walk.
+		_ = l.top.Walk(unit.Dir, enters, func(path string, kind Kind) error {
+			named := filepath.Clean(l.top.root.Name(path))
+			if kind != File || seen[named] || read[named] || read[filepath.Clean(path)] {
+				return nil
+			}
+			seen[named] = true
+			if unreadProgram(path) {
+				found = append(found, named)
+			}
+			return nil
+		})
+	}
+	slices.SortFunc(found, scope.Order)
+	return found
+}
+
+// unreadProgram reports whether the file at path is a Go file other than a test
+// file that declares package main under a constraint naming the ignore tag or
+// holding under no setting of the toolchain's release.
+func unreadProgram(path string) bool {
+	if filepath.Ext(path) != goFileExt || strings.HasSuffix(path, "_test.go") {
+		return false
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	f, err := scope.ParseText(src, parser.PackageClauseOnly)
+	if err != nil || f.Name.Name != mainPackageName {
+		return false
+	}
+	expression, err := buildconstraint.Of(filepath.Base(path), src)
+	if err != nil {
+		return true
+	}
+	return expression != nil && (buildconstraint.Tags(expression)[buildconstraint.IgnoreTag] || !buildconstraint.HoldsUnderRelease(expression))
+}

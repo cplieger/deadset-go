@@ -1,0 +1,40 @@
+The program of the corpus fixture value-of-a-type-parameter-boxed-through-a-chain.
+
+-- go.mod --
+module example.com/boxchain
+
+go 1.27.1
+-- main.go --
+// Command target runs an item boxed through two generics.
+package main
+
+type runner interface{ Run() int }
+
+// item is the type the program boxes.
+type item struct{ n int }
+
+// Run is called only through the assertion on the boxed value.
+func (i item) Run() int { return i.n }
+
+// Spare is never called.
+func (i item) Spare() int { return i.n }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func boxit[U any](u U) any { return u }
+
+func pass[V any](v V) any { return boxit(v) }
+
+func main() {
+	if r, ok := pass(item{n: 3}).(runner); ok {
+		println(r.Run())
+	}
+	println(counter{n: 1}.count())
+}

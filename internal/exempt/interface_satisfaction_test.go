@@ -2,6 +2,7 @@ package exempt
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -772,6 +773,7 @@ func TestAnAssertionToATypeParameterRetainsEveryMethodOfEveryType(t *testing.T) 
 		{"assert-slice-of-a-type-parameter.txtar", "tpslice", "item.Show"},
 		{"assert-type-parameter-bound-to-a-struct-literal.txtar", "tpstructarg", "holder.P.key"},
 		{"assert-type-parameter-variable-struct.txtar", "tpvarstruct", "inner.Show"},
+		{"assert-type-parameter-interface-method.txtar", "tpifacemethod", "runner.Run"},
 	} {
 		t.Run(tc.archive, func(t *testing.T) {
 			t.Parallel()
@@ -906,5 +908,100 @@ func TestATestDeclaredMemberIsHeldUnderAProductionRun(t *testing.T) {
 	}
 	if got := refsOf(in, retainedSet(computed.TestEvidence)); slices.Contains(got, want) {
 		t.Errorf("Compute under a production run counted %s as test evidence (%v), want it held", want, got)
+	}
+}
+
+// A value of a type parameter's type converted to an interface converts each type
+// argument the parameter is bound to, directly, through a helper and through a chain
+// of generics, so the method an assertion on the interface reaches is retained, and a
+// method no assertion reaches, or of a type never converted, is not.
+func TestAValueOfATypeParameterConvertedToAnInterfaceConvertsItsBindings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ archive, module string }{
+		{"boxed-in-a-generic-body.txtar", "boxbody"},
+		{"boxed-by-a-helper.txtar", "boxhelper"},
+		{"boxed-through-a-chain.txtar", "boxchain"},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			t.Parallel()
+			got := retainedRefs(t, analysisOf(t, tc.archive, Options{}), vocab.InterfaceSatisfaction)
+			prefix := "go://example.com/" + tc.module + "#"
+			if !slices.Contains(got, prefix+"item.Run") {
+				t.Errorf("InterfaceSatisfactionDetector(%s) retained %v, want item.Run among them", tc.archive, got)
+			}
+			for _, unwanted := range []string{"item.Spare", "counter.Reset"} {
+				if slices.Contains(got, prefix+unwanted) {
+					t.Errorf("InterfaceSatisfactionDetector(%s) retained %v, want no %s", tc.archive, got, unwanted)
+				}
+			}
+		})
+	}
+}
+
+// A standard-library summary follows a generic type a factory instantiates with its
+// own type parameter, whose method a caller then calls on the factory's result, and a
+// method a generic type promotes from an embedded pointer.
+func TestAStandardLibrarySummaryFollowsInferredReceiversAndPromotedMethods(t *testing.T) {
+	t.Parallel()
+	const src = `package fakestd
+
+type caster[T any] struct{}
+
+func (caster[T]) Read(x any) T { return x.(T) }
+
+func New[T any]() caster[T] { return caster[T]{} }
+
+type Wrapper[T any] struct{ *caster[T] }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fakestd.go", src, 0)
+	if err != nil {
+		t.Fatalf("Setup: parse: %v", err)
+	}
+	info := &types.Info{
+		Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+		Types: make(map[ast.Expr]types.TypeAndValue), Instances: make(map[*ast.Ident]types.Instance),
+	}
+	pkg, err := new(types.Config).Check("fakestd", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatalf("Setup: check: %v", err)
+	}
+	source := &load.Source{Fset: fset, Info: info, Files: []*ast.File{file}, Complete: true}
+	std := stdAssertions{sources: (&load.Result{}).Sources(), known: make(map[string]bool)}
+	fn, _ := pkg.Scope().Lookup("New").(*types.Func)
+	if !std.asserts(fn, source) {
+		t.Errorf("stdAssertions.asserts(%s) = false, want true: New builds caster[T], whose Read asserts T", fn.FullName())
+	}
+	wrapper, _ := pkg.Scope().Lookup("Wrapper").Type().(*types.Named)
+	std.known["fakestd.caster.Read"] = true
+	if !std.typeAsserts(wrapper) {
+		t.Errorf("stdAssertions.typeAsserts(Wrapper) = false, want true: it promotes caster[T].Read")
+	}
+}
+
+// The member walk visits each type once, so struct aliases that each hold two pointers
+// to the one before cost time linear in their number, and the embedded field at the
+// leaf is kept once.
+func TestTheMemberWalkVisitsEachTypeOnce(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	b.WriteString("package chain\n\ntype impl struct{}\n\ntype a0 = struct{ impl }\n")
+	const depth = 48
+	for i := 1; i <= depth; i++ {
+		fmt.Fprintf(&b, "\ntype a%d = struct{ x, y *a%d }\n", i, i-1)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "chain.go", b.String(), 0)
+	if err != nil {
+		t.Fatalf("Setup: parse: %v", err)
+	}
+	pkg, err := new(types.Config).Check("chain", fset, []*ast.File{file}, nil)
+	if err != nil {
+		t.Fatalf("Setup: check: %v", err)
+	}
+	walk := memberWalk{seen: make(map[types.Type]bool), held: make(map[types.Object]bool)}
+	walk.structMembers(pkg.Scope().Lookup(fmt.Sprintf("a%d", depth)).Type())
+	if len(walk.members) != 1 {
+		t.Errorf("memberWalk kept %d members, want 1: the embedded impl field, once", len(walk.members))
 	}
 }

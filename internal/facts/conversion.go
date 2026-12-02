@@ -34,6 +34,11 @@ type Conversion struct {
 	Held []token.Pos
 
 	Site token.Pos
+
+	// Outside marks a site a generic a package outside the program declares converts
+	// at, inside its body, which the program's instantiation stands for: the value
+	// meets that package's own assertions whatever interface it is converted to.
+	Outside bool
 }
 
 // Conversions returns every conversion site of one loaded configuration's
@@ -42,13 +47,16 @@ type Conversion struct {
 //
 // A type assertion takes a value out of an interface, so it is no site itself; a
 // concrete type whose value reaches the operand's interface and that implements the
-// asserted one reaches the asserted interface there ([conversionScan.asserted]).
-func Conversions(at *inventory.Positions, pkgs []*packages.Package) []Conversion {
-	s := &conversionScan{at: at}
+// asserted one reaches the asserted interface there ([conversionScan.asserted]). A
+// value of a type parameter's type converts each type the parameter stands for
+// ([conversionScan.boxedSites]), which options, when given, bind.
+func Conversions(at *inventory.Positions, pkgs []*packages.Package, options *ConversionOptions) []Conversion {
+	s := &conversionScan{at: at, options: options}
 	for p, f := range inventory.Sources(pkgs, at.Fset) {
 		s.info = p.TypesInfo
 		s.walk(f)
 	}
+	s.boxedSites()
 	s.sites = append(s.sites, s.asserted()...)
 	slices.SortFunc(s.sites, s.bySite)
 	return s.sites
@@ -71,7 +79,11 @@ type conversionScan struct {
 	sites      []Conversion
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
 	assertions []assertion
+	options    *ConversionOptions
+	boxes      []boxed           // the values of a type parameter's type converted to an interface
+	outside    []outsideInstance // the instantiations of generics outside the program
 	holder     token.Pos
+	collect    bool // keep boxes with no options, for a summary of an outside generic's body
 }
 
 // walk visits one file a top-level declaration, or a specification of a group, at
@@ -542,7 +554,14 @@ func (s *conversionScan) record(dst types.Type, value ast.Expr) {
 // method set is its own.
 func (s *conversionScan) keep(dst, from types.Type, pos token.Pos) {
 	iface := interfaceOf(dst)
-	if iface == nil || !concrete(from) {
+	if iface == nil {
+		return
+	}
+	if param, pointer, isParam := boxedParam(from); isParam && (s.options != nil || s.collect) {
+		s.boxes = append(s.boxes, boxed{param: param, pointer: pointer, dst: dst, iface: iface, pos: pos, holder: s.holder, callee: s.callee})
+		return
+	}
+	if !concrete(from) {
 		return
 	}
 	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee})
@@ -593,6 +612,9 @@ func (s *conversionScan) instance(id *ast.Ident) {
 	inst, ok := s.info.Instances[id]
 	if !ok {
 		return
+	}
+	if obj := s.info.Uses[id]; s.options != nil && obj != nil && obj.Pkg() != nil && !s.options.Program[obj.Pkg()] && typeParamsOf(obj).Len() > 0 {
+		s.outside = append(s.outside, outsideInstance{obj: obj, args: inst.TypeArgs, pos: id.Pos(), holder: s.holder})
 	}
 	var params *types.TypeParamList
 	switch obj := s.info.Uses[id].(type) {

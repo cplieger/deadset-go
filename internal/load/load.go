@@ -169,6 +169,7 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 		targets: r.targetIDs(), compiled: compiled, counted: counted,
 	}
 	r.markUnanalysedConsumers(len(top.Unread) > 0 || len(r.Hidden) > 0)
+	r.UnreadPrograms = l.unreadPrograms(&r)
 	return r, nil
 }
 

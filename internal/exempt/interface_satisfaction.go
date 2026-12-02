@@ -136,13 +136,15 @@ func (in *Program) declarationAt(c *facts.Conversion, at token.Pos) (holder, ass
 // retain appends what one conversion site retains: the methods of the concrete type
 // that answer the interface, the satisfaction assertion the site is, if it is one,
 // and the methods by which the type implements an interface the source of an outside
-// package asserts: the interface's own package, and for an argument the callee's.
+// package asserts: the interface's own package, and for an argument the callee's. A
+// site an outside generic's body converts at ([facts.Conversion.Outside]) meets its
+// package's assertions even where the interface it converts to has no method.
 func (s *satisfactionScan) retain(in *Program, c *facts.Conversion, retained []Exemption) ([]Exemption, error) {
 	if !facts.Satisfies(c.From, c.To) {
 		return retained, nil
 	}
 	methods := satisfying(c.From, c.To)
-	if len(methods) == 0 {
+	if len(methods) == 0 && !c.Outside {
 		return retained, nil
 	}
 	consumer, site, err := in.Resolve.Site(c.Site)
@@ -151,7 +153,7 @@ func (s *satisfactionScan) retain(in *Program, c *facts.Conversion, retained []E
 	}
 	file, build := in.Resolve.File(c.Site), in.Resolve.Build(c.Site)
 	holder, coHolders, asserted := in.holderOf(c)
-	if asserted != "" && holder != "" {
+	if asserted != "" && holder != "" && len(methods) > 0 {
 		retained = append(retained, Exemption{
 			ID: asserted, Class: string(vocab.InterfaceSatisfaction), Consumer: consumer, Build: build, File: file, Site: site,
 			Detail: "asserts " + c.Name, Holder: holder,
