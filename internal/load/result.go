@@ -50,10 +50,11 @@ type Result struct {
 	// module it loaded.
 	Consumers []Consumer
 
-	// Programs holds the target's files run on their own under the ignore tag, and
-	// the scripts of every dropped module below the target and of every reader a
-	// file no toolchain may run under dropped, which no package of the target
-	// compiles and every stage but the root detection leaves alone.
+	// Programs holds the target's files run on their own under the ignore tag, the
+	// scripts of every dropped module below the target and of every reader a file no
+	// toolchain may run under dropped, and every other file of package main below the
+	// target that checks whole on its own ([loader.namedPrograms]), which no package
+	// of the target compiles and every stage but the root detection leaves alone.
 	Programs []programFile
 
 	// loaded holds the packages loaded on demand to check the programs, the scripts
@@ -61,10 +62,8 @@ type Result struct {
 	loaded []*packages.Package
 
 	// UnreadPrograms holds every file of package main below the target's units that
-	// the load neither compiled nor checked as a program, and that the ignore tag
-	// builds or no configuration of the toolchain's release can build
-	// ([loader.unreadPrograms]): a program a person can run whose code the run never
-	// read.
+	// the load neither compiled nor checked whole as a program ([loader.namedPrograms]):
+	// a program a person can run whose code the run could not read.
 	UnreadPrograms []string
 
 	// Hidden holds every entry with a source file's name that every toolchain read

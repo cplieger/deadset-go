@@ -159,6 +159,7 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 	if err := l.missed(&r); err != nil {
 		return Result{}, err
 	}
+	l.namedPrograms(&r)
 	r.Hidden, r.Obscured = top.obscured(&r)
 	r.Unlisted, r.unlisted = unlistedDirs(l.unlisted), l.unlisted
 	r.loaded = l.loaded
@@ -169,7 +170,6 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 		targets: r.targetIDs(), compiled: compiled, counted: counted,
 	}
 	r.markUnanalysedConsumers(len(top.Unread) > 0 || len(r.Hidden) > 0)
-	r.UnreadPrograms = l.unreadPrograms(&r)
 	return r, nil
 }
 

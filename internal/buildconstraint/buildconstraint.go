@@ -7,7 +7,6 @@ package buildconstraint
 import (
 	"bytes"
 	"errors"
-	"go/build"
 	"go/build/constraint"
 	"maps"
 	"slices"
@@ -106,38 +105,6 @@ func HoldsWith(expression constraint.Expr, tag string, value bool) bool {
 		if expression.Eval(func(name string) bool {
 			if name == tag {
 				return value
-			}
-			at := slices.Index(free, name)
-			return at >= 0 && setting&(1<<at) != 0
-		}) {
-			return true
-		}
-	}
-	return false
-}
-
-// HoldsUnderRelease reports whether some setting of the tags expression names makes
-// it true, each language release tag read as the toolchain running the analysis
-// answers it and every other tag free: false for a file only a later release builds.
-func HoldsUnderRelease(expression constraint.Expr) bool {
-	named := Tags(expression)
-	released := make(map[string]bool)
-	for _, tag := range build.Default.ReleaseTags {
-		released[tag] = true
-	}
-	var free []string
-	for _, tag := range slices.Sorted(maps.Keys(named)) {
-		if !isReleaseTag(tag) {
-			free = append(free, tag)
-		}
-	}
-	if len(free) > maxFreeTags {
-		return true
-	}
-	for setting := range 1 << len(free) {
-		if expression.Eval(func(name string) bool {
-			if isReleaseTag(name) {
-				return released[name]
 			}
 			at := slices.Index(free, name)
 			return at >= 0 && setting&(1<<at) != 0

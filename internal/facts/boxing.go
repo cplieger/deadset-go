@@ -167,11 +167,14 @@ type boxEntry struct {
 // boxSummaries answers, for a generic declared outside the program, which of its type
 // parameters its body converts to an interface, directly or through a generic it
 // instantiates with one of them, each generic's answer computed once from its
-// package's source ([load.Sources.Read]). A generic whose source the load cannot read
-// counts as converting each of its type parameters to the empty interface.
+// package's source ([load.Sources.Read]). A generic whose source the load cannot read,
+// and one met again while its own answer is being computed, as two generics that
+// instantiate each other are, count as converting each of their type parameters to
+// the empty interface, so the answer never depends on which is read first.
 type boxSummaries struct {
 	sources *load.Sources
 	held    map[string][]boxEntry
+	reading map[string]bool // the generics whose answer is being computed
 }
 
 // of is the entries of one generic function or type.
@@ -180,23 +183,37 @@ func (b *boxSummaries) of(obj types.Object) []boxEntry {
 	if held, known := b.held[key]; known {
 		return held
 	}
-	b.held[key] = nil
 	params := typeParamsOf(obj)
+	if b.reading[key] {
+		return everyParam(params)
+	}
 	source, read := b.sources.Read(obj.Pkg())
 	if !read || !source.Complete {
-		var all []boxEntry
-		for i := range params.Len() {
-			all = append(all, boxEntry{index: i, dst: types.NewInterfaceType(nil, nil).Complete()})
-		}
+		all := everyParam(params)
 		b.held[key] = all
 		return all
 	}
+	if b.reading == nil {
+		b.reading = make(map[string]bool)
+	}
+	b.reading[key] = true
 	var found []boxEntry
 	for _, decl := range genericBodies(source, obj) {
 		found = append(found, b.bodyEntries(source, decl)...)
 	}
+	delete(b.reading, key)
 	b.held[key] = found
 	return found
+}
+
+// everyParam is the entries of a generic that converts each of its type parameters
+// to the empty interface.
+func everyParam(params *types.TypeParamList) []boxEntry {
+	all := make([]boxEntry, 0, params.Len())
+	for i := range params.Len() {
+		all = append(all, boxEntry{index: i, dst: types.NewInterfaceType(nil, nil).Complete()})
+	}
+	return all
 }
 
 // genericKey names one generic function, method or type by its package, its
@@ -288,6 +305,12 @@ func (b *boxSummaries) bodyEntries(source *load.Source, body genericBody) []boxE
 		}
 	}
 	ast.Inspect(body.decl.Body, func(n ast.Node) bool {
+		if sel, isSelector := n.(*ast.SelectorExpr); isSelector {
+			if generic, args, selected := selectedGeneric(source.Info, sel); selected {
+				found = append(found, b.forwarded(generic, args, index)...)
+			}
+			return true
+		}
 		id, isIdent := n.(*ast.Ident)
 		if !isIdent {
 			return true
@@ -301,6 +324,33 @@ func (b *boxSummaries) bodyEntries(source *load.Source, body genericBody) []boxE
 		return true
 	})
 	return found
+}
+
+// selectedGeneric is the generic type, and the type arguments of its instance, whose
+// method a selector names: the method's receiver, followed through a pointer and
+// through the embedding that promotes it, so an instance the code reaches by
+// inference, a constructor's result or a field's type, and never spells is found too.
+func selectedGeneric(info *types.Info, sel *ast.SelectorExpr) (types.Object, *types.TypeList, bool) {
+	selection := info.Selections[sel]
+	if selection == nil || selection.Kind() == types.FieldVal {
+		return nil, nil, false
+	}
+	method, isMethod := selection.Obj().(*types.Func)
+	if !isMethod || method.Signature().Recv() == nil {
+		return nil, nil, false
+	}
+	recv := types.Unalias(method.Signature().Recv().Type())
+	if pointer, isPointer := recv.(*types.Pointer); isPointer {
+		recv = types.Unalias(pointer.Elem())
+	}
+	named, isNamed := recv.(*types.Named)
+	if !isNamed || named.TypeArgs().Len() == 0 || named.Obj().Pkg() == nil {
+		return nil, nil, false
+	}
+	if _, isInterface := named.Underlying().(*types.Interface); isInterface {
+		return nil, nil, false
+	}
+	return named.Origin().Obj(), named.TypeArgs(), true
 }
 
 // forwarded is the entries a generic one body instantiates contributes to the body's

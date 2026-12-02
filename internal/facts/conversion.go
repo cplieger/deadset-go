@@ -158,6 +158,8 @@ func (s *conversionScan) visit(n ast.Node) bool {
 		s.rangeStmt(n)
 	case *ast.Ident:
 		s.instance(n)
+	case *ast.SelectorExpr:
+		s.selectedInstance(n)
 	case *ast.TypeAssertExpr:
 		if n.Type != nil {
 			s.assert(n.X, n.Type)
@@ -603,6 +605,21 @@ func concrete(from types.Type) bool {
 // spell names one interface type the way a message carries it.
 func spell(dst types.Type) string {
 	return types.TypeString(dst, func(p *types.Package) string { return p.Name() })
+}
+
+// selectedInstance records, as an instantiation, the instance of a generic type an
+// outside package declares whose method one selector names ([selectedGeneric]), held
+// where the selector is written, so a method of an instance the program reaches only
+// by inference converts what its body converts.
+func (s *conversionScan) selectedInstance(sel *ast.SelectorExpr) {
+	if s.options == nil {
+		return
+	}
+	generic, args, selected := selectedGeneric(s.info, sel)
+	if !selected || s.options.Program[generic.Pkg()] {
+		return
+	}
+	s.outside = append(s.outside, outsideInstance{obj: generic, args: args, pos: sel.Sel.Pos(), holder: s.holder})
 }
 
 // instance records the type arguments one instantiation passes to type

@@ -62,11 +62,14 @@ func TestLoadChecksTheScriptsOfADroppedModuleEachAlone(t *testing.T) {
 	}
 }
 
-// A file of package main that the ignore tag builds together with another condition,
-// alone in its directory or in a nested module, and one only a later release builds,
-// are programs the load neither compiles nor checks, so the load lists them as unread.
-// A plain ignore-tagged tool it checks and an ordinary command it compiles are read.
-func TestLoadListsTheProgramsItDoesNotRead(t *testing.T) {
+// A file of package main that no load compiles, under the ignore tag with another
+// condition, alone in its directory or in a nested module, only under a later
+// release, or under a tag combination no configuration sets, is checked on its own as
+// go run builds it by name: one that checks whole is a program of the load, and one
+// whose check fails, a later release's file under this toolchain included, is listed
+// as unread. A plain ignore-tagged tool and an ordinary
+// command are read as before.
+func TestLoadChecksTheProgramsNoConfigurationCompiles(t *testing.T) {
 	stableToolchain(t)
 	root := writeTree(t, map[string]string{
 		"go.mod":              "module example.com/u\n\ngo 1.27.1\n",
@@ -75,31 +78,48 @@ func TestLoadListsTheProgramsItDoesNotRead(t *testing.T) {
 		"tagged/gen.go":       "//go:build ignore && tools\n\npackage main\n\nfunc main() {}\n",
 		"later/run.go":        "//go:build go1.99\n\npackage main\n\nfunc main() {}\n",
 		"plain/gen.go":        "//go:build ignore\n\npackage main\n\nfunc main() {}\n",
-		"nested/go.mod":       "module example.com/u/nested\n\ngo 1.27.1\n\nrequire example.com/u v0.0.0\n\nreplace example.com/u => ../\n",
+		"combo/run.go":        "//go:build linux && arm64 && foo\n\npackage main\n\nimport \"example.com/u/lib\"\n\nfunc main() { lib.Use() }\n",
+		"broken/run.go":       "//go:build linux && arm64 && foo\n\npackage main\n\nfunc main() { var n int = \"n\"; _ = n }\n",
+		"nested/go.mod":       "module example.com/u/nested\n\ngo 1.27.1\n\nrequire example.com/u v0.0.0\n\nreplace example.com/u => ../\n\nignore ./old\n",
 		"nested/use/use.go":   "package use\n\nimport _ \"example.com/u/lib\"\n",
-		"nested/tools/gen.go": "//go:build ignore && !cgo\n\npackage main\n\nfunc main() {}\n",
-		"lib/lib.go":          "package lib\n",
+		"nested/tools/gen.go": "//go:build ignore && !cgo\n\npackage main\n\nfunc main() { undefined() }\n",
+		"nested/old/gen.go":   "//go:build ignore && !cgo\n\npackage main\n\nfunc main() { undefined() }\n",
+		"lib/lib.go":          "package lib\n\nfunc Use() {}\n",
 	})
 	got, err := loadTree(t, root, ".")
 	if err != nil {
 		t.Fatalf("Setup: load = _, %v", err)
 	}
-	var names []string
-	for _, name := range got.UnreadPrograms {
+	relative := func(name string) string {
 		rel, relErr := filepath.Rel(root, name)
 		if relErr != nil {
 			rel = name
 		}
-		names = append(names, filepath.ToSlash(rel))
+		return filepath.ToSlash(rel)
 	}
-	for _, want := range []string{"tools/nocgo.go", "tagged/gen.go", "later/run.go", "nested/tools/gen.go"} {
-		if !slices.Contains(names, want) {
-			t.Errorf("Load listed the unread programs %v, want %s among them", names, want)
+	var unread, programs []string
+	for _, name := range got.UnreadPrograms {
+		unread = append(unread, relative(name))
+	}
+	for _, program := range got.Programs {
+		programs = append(programs, relative(got.Fset.Position(program.File.Package).Filename))
+	}
+	for _, want := range []string{"tools/nocgo.go", "tagged/gen.go", "combo/run.go"} {
+		if !slices.Contains(programs, want) || slices.Contains(unread, want) {
+			t.Errorf("Load checked the programs %v and listed %v as unread, want %s among the programs alone", programs, unread, want)
 		}
 	}
-	for _, unwanted := range []string{"main.go", "plain/gen.go"} {
-		if slices.Contains(names, unwanted) {
-			t.Errorf("Load listed the unread programs %v, want no %s: the load reads it", names, unwanted)
+	if !slices.ContainsFunc(got.Programs, func(p programFile) bool { return p.Whole && slices.Contains(p.Imports, "example.com/u/lib") }) {
+		t.Errorf("Load checked the programs %v, want combo/run.go checked whole against the target's lib", programs)
+	}
+	for _, want := range []string{"broken/run.go", "later/run.go", "nested/tools/gen.go"} {
+		if !slices.Contains(unread, want) {
+			t.Errorf("Load listed the unread programs %v, want %s among them: its check fails", unread, want)
+		}
+	}
+	for _, unwanted := range []string{"main.go", "plain/gen.go", "nested/old/gen.go"} {
+		if slices.Contains(unread, unwanted) {
+			t.Errorf("Load listed the unread programs %v, want no %s: the load reads it or its module ignores it", unread, unwanted)
 		}
 	}
 }

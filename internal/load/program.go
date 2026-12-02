@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,9 @@ type programFile struct {
 	// Imports is the path of every package the file imports, a blank or dot import's
 	// included, whose initialization runs whenever the program does.
 	Imports []string
+
+	// Whole reports that the check resolved every import and reported no error.
+	Whole bool
 }
 
 // checkPrograms finds and checks every program of one unit's packages under
@@ -176,7 +180,8 @@ func checkProgramFiles(ctx context.Context, fset *token.FileSet, names scope.Roo
 			Instances:  make(map[*ast.Ident]types.Instance),
 			Selections: make(map[*ast.SelectorExpr]*types.Selection),
 		}
-		conf := &types.Config{GoVersion: version, Importer: imports, Sizes: sizes, Error: func(error) {}}
+		whole := true
+		conf := &types.Config{GoVersion: version, Importer: imports, Sizes: sizes, Error: func(error) { whole = false }}
 		// The errors are dropped by the Error function above: a program the
 		// configuration cannot fully check still names what it resolved.
 		checked, _ := conf.Check(mainPackageName, fset, []*ast.File{f}, info)
@@ -186,7 +191,7 @@ func checkProgramFiles(ctx context.Context, fset *token.FileSet, names scope.Roo
 				imported = append(imported, path)
 			}
 		}
-		held = append(held, programFile{Info: info, File: f, Package: checked, Imports: imported})
+		held = append(held, programFile{Info: info, File: f, Package: checked, Imports: imported, Whole: whole})
 	}
 	return held, imports.loaded
 }
@@ -241,16 +246,102 @@ func mainModuleVersion(pkgs []*packages.Package) string {
 	return ""
 }
 
-// unreadPrograms lists, sorted, every Go file below a unit of r, nested modules
-// included and no directory a module tree skips, other than a test file, that
-// declares package main, that no package the load holds compiles and no program
-// check read, and whose build constraint holds only under the ignore tag, mentions
-// it with other conditions, or holds under no setting of the toolchain's release: a
-// file such as tools/gen.go with //go:build ignore && !cgo, which go run builds by
-// name though no configuration reads it.
-func (l *loader) unreadPrograms(r *Result) []string {
+// namedPrograms checks every file of package main below a unit of r that no package
+// the load holds compiles and no program check read ([loader.namedFiles]). A file
+// that declares a function main in a unit's own module is checked alone against the
+// packages the load holds and what loads from the unit's directory, as go run builds
+// a file it names whatever its build constraint, and one that checks whole is one of
+// r's programs. Every other such file is listed in r.UnreadPrograms, sorted: one whose
+// check fails, an import left unresolved or a type error; one of a module the run
+// read no build list of, a nested module's or a dropped one's; and one with no main,
+// part of a package no configuration the run reads compiles. Each is a program a
+// person can run whose code the run could not read. A file of a module other than a
+// unit's is never checked against the unit's packages: its own build list decides
+// what it imports, and checking it against the target's would resolve an import go
+// run refuses there.
+func (l *loader) namedPrograms(r *Result) {
+	units := make(map[string]unitDir)
+	for i := range l.top.Units {
+		unit := &l.top.Units[i]
+		units[unit.Dir] = unitDir{dir: unit.Dir, workspace: unit.Workspace, toolchain: l.toolchain}
+	}
+	byUnit := make(map[string][]string)
+	for _, file := range l.namedFiles(r) {
+		if _, own := units[file.module]; own && file.runnable {
+			byUnit[file.module] = append(byUnit[file.module], file.name)
+		} else {
+			r.UnreadPrograms = append(r.UnreadPrograms, file.name)
+		}
+	}
+	known := slices.Concat(r.Packages, l.loaded)
+	for _, dir := range slices.Sorted(maps.Keys(byUnit)) {
+		l.checkNamed(r, units[dir], known, byUnit[dir])
+	}
+	slices.SortFunc(r.UnreadPrograms, scope.Order)
+}
+
+// checkNamed checks each file of paths alone against known and what loads from
+// from, adding to r's programs each that checks whole and to r.UnreadPrograms every
+// other.
+func (l *loader) checkNamed(r *Result, from unitDir, known []*packages.Package, paths []string) {
+	programs, loaded := checkProgramFiles(l.ctx, r.Fset, l.top.root, from, known, l.c, paths)
+	l.loaded = append(l.loaded, loaded...)
+	whole := make(map[string]bool)
+	for _, program := range programs {
+		if program.Whole {
+			r.Programs = append(r.Programs, program)
+			whole[filepath.Clean(r.Fset.Position(program.File.Package).Filename)] = true
+		}
+	}
+	for _, path := range paths {
+		if !whole[path] {
+			r.UnreadPrograms = append(r.UnreadPrograms, path)
+		}
+	}
+}
+
+// namedFile is one file of package main no load read, by the name the run gives it,
+// the root of the nearest module holding it, and whether it declares a function main
+// go run can start it at.
+type namedFile struct {
+	name     string
+	module   string
+	runnable bool
+}
+
+// namedFiles lists every Go file below a unit of r, nested modules included and no
+// directory its nearest module's tree skips, other than a test file, that declares
+// package main and that no package the load holds compiles and no program check
+// read, whatever its build constraint: a tool such as tools/gen.go under
+// //go:build ignore && !cgo, or a command under a tag combination no derived
+// configuration sets.
+func (l *loader) namedFiles(r *Result) []namedFile {
+	read := loadedFiles(r, l.loaded)
+	enters := nearestTreeEnters()
+	seen := make(map[string]bool)
+	var found []namedFile
+	for _, unit := range r.Units {
+		// The visit returns no error, so neither does the walk.
+		_ = l.top.Walk(unit.Dir, enters, func(path string, kind Kind) error {
+			named := filepath.Clean(l.top.root.Name(path))
+			if kind != File || seen[named] || read[named] || read[filepath.Clean(path)] {
+				return nil
+			}
+			seen[named] = true
+			if declaresPackageMain(path) {
+				found = append(found, namedFile{name: named, module: nearestModule(filepath.Dir(path)), runnable: declaresMain(path)})
+			}
+			return nil
+		})
+	}
+	return found
+}
+
+// loadedFiles is every file a package r or loaded holds compiles, a referencing
+// consumer's included, and every program r checked.
+func loadedFiles(r *Result, loaded []*packages.Package) map[string]bool {
 	read := make(map[string]bool)
-	all := slices.Concat(r.Packages, l.loaded)
+	all := slices.Concat(r.Packages, loaded)
 	for _, c := range r.Referencing() {
 		all = append(all, c.Packages...)
 	}
@@ -264,32 +355,43 @@ func (l *loader) unreadPrograms(r *Result) []string {
 			read[filepath.Clean(r.Fset.Position(program.File.Package).Filename)] = true
 		}
 	}
-	seen := make(map[string]bool)
-	var found []string
-	for _, unit := range r.Units {
-		tree := treeAt(unit.Dir)
-		enters := func(dir string) bool { return !tree.Skips(dir) }
-		// The visit returns no error, so neither does the walk.
-		_ = l.top.Walk(unit.Dir, enters, func(path string, kind Kind) error {
-			named := filepath.Clean(l.top.root.Name(path))
-			if kind != File || seen[named] || read[named] || read[filepath.Clean(path)] {
-				return nil
-			}
-			seen[named] = true
-			if unreadProgram(path) {
-				found = append(found, named)
-			}
-			return nil
-		})
-	}
-	slices.SortFunc(found, scope.Order)
-	return found
+	return read
 }
 
-// unreadProgram reports whether the file at path is a Go file other than a test
-// file that declares package main under a constraint naming the ignore tag or
-// holding under no setting of the toolchain's release.
-func unreadProgram(path string) bool {
+// nearestTreeEnters is a walk's directory filter that enters a directory unless the
+// tree of its nearest module skips it, a module root entered unless its name is one a
+// module tree always leaves out.
+func nearestTreeEnters() func(string) bool {
+	trees := make(map[string]ModuleTree)
+	return func(dir string) bool {
+		if IsModuleRoot(dir) {
+			return !leavesOut(filepath.Base(dir))
+		}
+		tree, held := trees[dir]
+		if !held {
+			tree = treeAt(dir)
+			trees[dir] = tree
+		}
+		return !tree.Skips(dir)
+	}
+}
+
+// nearestModule is the directory of the module file nearest above dir, dir included,
+// and dir itself where none is.
+func nearestModule(dir string) string {
+	for at := dir; ; at = filepath.Dir(at) {
+		if IsModuleRoot(at) {
+			return at
+		}
+		if filepath.Dir(at) == at {
+			return dir
+		}
+	}
+}
+
+// declaresPackageMain reports whether the file at path is a Go file other than a
+// test file that declares package main.
+func declaresPackageMain(path string) bool {
 	if filepath.Ext(path) != goFileExt || strings.HasSuffix(path, "_test.go") {
 		return false
 	}
@@ -298,12 +400,5 @@ func unreadProgram(path string) bool {
 		return false
 	}
 	f, err := scope.ParseText(src, parser.PackageClauseOnly)
-	if err != nil || f.Name.Name != mainPackageName {
-		return false
-	}
-	expression, err := buildconstraint.Of(filepath.Base(path), src)
-	if err != nil {
-		return true
-	}
-	return expression != nil && (buildconstraint.Tags(expression)[buildconstraint.IgnoreTag] || !buildconstraint.HoldsUnderRelease(expression))
+	return err == nil && f.Name.Name == mainPackageName
 }
