@@ -10,6 +10,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-spec/v8/vocab"
+	"golang.org/x/tools/go/packages"
 )
 
 // typeParamAssertionOf is the package whose source writes an assertion whose
@@ -214,30 +215,52 @@ type stdAssertions struct {
 	known   map[string]bool // by package path, receiver type name and function name
 }
 
-// instantiated is the package of the first generic function one package's code
-// instantiates, by a call or as a value, that is the standard library's and asserts
-// so, whatever its type arguments: a closed composite argument such as []I still
-// dispatches through the interface it holds. A generic of unknown origin counts as
-// asserting; one of a module is read as that module's source.
+// instantiated is the package of the first generic function or type one package's
+// code instantiates, by a call or as a value, that is the standard library's and
+// asserts so, whatever its type arguments: a closed composite argument such as []I
+// still dispatches through the interface it holds. A generic type asserts so where
+// one of its methods does. A generic of unknown origin counts as asserting; one of a
+// module is read as that module's source.
 func (s *stdAssertions) instantiated(info *types.Info, program map[*types.Package]bool) (*types.Package, bool) {
 	ids := slices.Collect(maps.Keys(info.Instances))
 	slices.SortFunc(ids, func(a, b *ast.Ident) int { return int(a.Pos() - b.Pos()) })
 	for _, id := range ids {
-		fn, isFunc := info.Uses[id].(*types.Func)
-		if !isFunc || fn.Pkg() == nil || program[fn.Pkg()] {
+		obj := info.Uses[id]
+		if obj == nil || obj.Pkg() == nil || program[obj.Pkg()] {
 			continue
 		}
-		switch s.sources.Origin(fn.Pkg()) {
+		switch s.sources.Origin(obj.Pkg()) {
 		case load.ModuleOrigin:
 			continue
 		case load.UnknownOrigin:
-			return fn.Pkg(), true
+			return obj.Pkg(), true
 		}
-		if !answeredAtCall(fn) && s.asserts(fn, nil) {
-			return fn.Pkg(), true
+		if s.instanceAsserts(obj) {
+			return obj.Pkg(), true
 		}
 	}
 	return nil, false
+}
+
+// instanceAsserts reports whether one instantiated generic of the standard library
+// asserts so: a function other than the two a call answers ([answeredAtCall]), and a
+// type any method of which does.
+func (s *stdAssertions) instanceAsserts(obj types.Object) bool {
+	switch obj := obj.(type) {
+	case *types.Func:
+		return !answeredAtCall(obj) && s.asserts(obj, nil)
+	case *types.TypeName:
+		named, isNamed := types.Unalias(obj.Type()).(*types.Named)
+		if !isNamed {
+			return false
+		}
+		for m := range named.Origin().Methods() {
+			if s.asserts(m, nil) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // answeredAtCall reports whether fn is errors.AsType or reflect.TypeAssert, whose
@@ -379,40 +402,88 @@ func retainEveryMethod(in *Program, pkg *types.Package, retained []Exemption) ([
 	return retained, nil
 }
 
-// declaredMembers is, for every type a package of the target declares, every method
-// of a defined type that is no interface, generic ones included, and the promotion
-// members of its struct type and of a struct type an alias names ([structMembers]).
+// declaredMembers is every method of a defined type that is no interface a package
+// of the target declares, generic ones included, and the members every struct type
+// the target's syntax writes contributes ([literalStructMembers]).
 func declaredMembers(in *Program) []types.Object {
 	var members []types.Object
 	for _, p := range in.Facts.Packages() {
 		if p.Types == nil {
 			continue
 		}
-		scope := p.Types.Scope()
-		for _, name := range scope.Names() {
-			if obj, declared := scope.Lookup(name).(*types.TypeName); declared {
-				members = typeMembers(obj, members)
+		members = definedMethods(p.Types.Scope(), members)
+		members = literalStructMembers(p, in.Facts.Files(p), members)
+	}
+	return members
+}
+
+// definedMethods appends every method of every defined type that is no interface one
+// package scope declares.
+func definedMethods(scope *types.Scope, members []types.Object) []types.Object {
+	for _, name := range scope.Names() {
+		obj, declared := scope.Lookup(name).(*types.TypeName)
+		if !declared || obj.IsAlias() {
+			continue
+		}
+		if named, isNamed := obj.Type().(*types.Named); isNamed && !types.IsInterface(named) {
+			for m := range named.Methods() {
+				members = append(members, m)
 			}
 		}
 	}
 	return members
 }
 
-// typeMembers appends the members one declared type contributes: an alias the
-// promotion members of the struct it names, a defined type that is no interface its
-// methods and the promotion members of its struct type.
-func typeMembers(obj *types.TypeName, members []types.Object) []types.Object {
-	if obj.IsAlias() {
-		return structMembers(types.Unalias(obj.Type()), members)
-	}
-	named, isNamed := obj.Type().(*types.Named)
-	if !isNamed || types.IsInterface(named) {
+// literalStructMembers appends, for every struct type one package's files write, a
+// defined type's own and a variable's, a result's or an alias's alike, its promotion
+// members ([structMembers]), and for one outside a type definition every field too:
+// a type assertion compares such a struct by identity, field names included, with
+// whatever struct type an instantiation names.
+func literalStructMembers(p *packages.Package, files []*ast.File, members []types.Object) []types.Object {
+	if p.TypesInfo == nil {
 		return members
 	}
-	for m := range named.Methods() {
-		members = append(members, m)
+	for _, f := range files {
+		defined := definedStructs(f)
+		ast.Inspect(f, func(n ast.Node) bool {
+			if node, isStruct := n.(*ast.StructType); isStruct {
+				members = writtenStructMembers(p.TypesInfo, node, defined[node], members)
+			}
+			return true
+		})
 	}
-	return structMembers(named.Underlying(), members)
+	return members
+}
+
+// writtenStructMembers appends what one struct type the syntax writes contributes:
+// its promotion members, and every field where it is no type definition's.
+func writtenStructMembers(info *types.Info, node *ast.StructType, defined bool, members []types.Object) []types.Object {
+	st, typed := info.TypeOf(node).(*types.Struct)
+	if !typed {
+		return members
+	}
+	members = structMembers(st, members)
+	if !defined {
+		for field := range st.Fields() {
+			members = append(members, field)
+		}
+	}
+	return members
+}
+
+// definedStructs is the struct type of every type definition one file writes, which
+// is identical only to itself.
+func definedStructs(f *ast.File) map[*ast.StructType]bool {
+	held := make(map[*ast.StructType]bool)
+	ast.Inspect(f, func(n ast.Node) bool {
+		if spec, isSpec := n.(*ast.TypeSpec); isSpec && !spec.Assign.IsValid() {
+			if st, isStruct := spec.Type.(*ast.StructType); isStruct {
+				held[st] = true
+			}
+		}
+		return true
+	})
+	return held
 }
 
 // structMembers appends, for a struct type and each struct type literal its fields

@@ -43,10 +43,45 @@ type programFile struct {
 }
 
 // checkPrograms finds and checks every program of one unit's packages under
-// configuration c, in the order of their paths, and returns the packages it loaded
-// on demand too.
-func checkPrograms(ctx context.Context, fset *token.FileSet, names scope.Root, from unitDir, pkgs []*packages.Package, c *Configuration) ([]programFile, []*packages.Package) {
-	return checkProgramFiles(ctx, fset, names, from, pkgs, c, programPaths(pkgs, c))
+// configuration c, a tool alone in a directory no package of the unit lists
+// included ([Topology.toolPaths]), in the order of their paths, and returns the
+// packages it loaded on demand too.
+func checkPrograms(ctx context.Context, top *Topology, fset *token.FileSet, from unitDir, pkgs []*packages.Package, c *Configuration) ([]programFile, []*packages.Package) {
+	paths := slices.Concat(programPaths(pkgs, c), top.toolPaths(from.dir, treeAt(from.dir), pkgs, c))
+	slices.SortFunc(paths, scope.Order)
+	return checkProgramFiles(ctx, fset, top.root, from, pkgs, c, paths)
+}
+
+// toolPaths lists every Go file below the module root dir, in no nested module and
+// no directory tree skips, other than a test file, that configuration c builds only
+// once the ignore tag is set and that declares a function main in package main, in a
+// directory holding no file of a package pkgs list: a tool such as tools/gen.go run
+// with go run, which no listing reports as an ignored file. Each is named as the run
+// names it ([scope.Root.Name]).
+func (top *Topology) toolPaths(dir string, tree ModuleTree, pkgs []*packages.Package, c *Configuration) []string {
+	listed := make(map[string]bool)
+	for _, p := range pkgs {
+		for _, file := range slices.Concat(p.GoFiles, p.CompiledGoFiles, p.IgnoredFiles, p.OtherFiles) {
+			listed[filepath.Dir(file)] = true
+		}
+	}
+	without := cgoEnabledContext(c)
+	with := cgoEnabledContext(c)
+	with.BuildTags = append(with.BuildTags, buildconstraint.IgnoreTag)
+	enters := func(dir string) bool { return !tree.Skips(dir) && !IsModuleRoot(dir) }
+	var paths []string
+	// The visit returns no error, so neither does the walk.
+	_ = top.Walk(dir, enters, func(path string, kind Kind) error {
+		if kind != File || filepath.Ext(path) != goFileExt || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		named := top.root.Name(path)
+		if !listed[filepath.Dir(named)] && !listed[filepath.Dir(path)] && onlyWith(&without, &with, path) && declaresMain(path) {
+			paths = append(paths, named)
+		}
+		return nil
+	})
+	return paths
 }
 
 // checkScripts checks, each alone against the packages pkgs loaded, every script of

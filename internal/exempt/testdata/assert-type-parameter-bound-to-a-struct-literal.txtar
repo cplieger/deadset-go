@@ -1,0 +1,32 @@
+The program of the corpus fixture type-assertion-to-a-type-parameter-bound-to-a-struct-literal: the rule fires, so every
+member the corpus fixture names is retained.
+
+-- go.mod --
+module example.com/tpstructarg
+
+go 1.27.1
+-- main.go --
+// Command target tells whether a field's value matches a struct type argument.
+package main
+
+// holder holds a field of an anonymous struct type.
+type holder struct{ P struct{ key int } }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func is[T any](x any) bool {
+	_, ok := x.(T)
+	return ok
+}
+
+func main() {
+	println(is[struct{ key int }](holder{}.P))
+	println(counter{n: 1}.count())
+}

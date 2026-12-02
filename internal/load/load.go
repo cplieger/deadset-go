@@ -372,7 +372,7 @@ func (l *loader) unit(r *Result, unit *discoveredModule) error {
 	from := unitDir{dir: unit.Dir, workspace: unit.Workspace, toolchain: l.toolchain}
 	excluded, loaded := checkOpaqueC(l.ctx, r.Fset, l.top.root, from, pkgs, cgo, l.c)
 	r.ExcludedByCgo = append(r.ExcludedByCgo, excluded...)
-	programs, programLoaded := checkPrograms(l.ctx, r.Fset, l.top.root, from, pkgs, l.c)
+	programs, programLoaded := checkPrograms(l.ctx, l.top, r.Fset, from, pkgs, l.c)
 	r.Programs = append(r.Programs, programs...)
 	l.loaded = append(l.loaded, slices.Concat(loaded, programLoaded)...)
 	r.Packages = append(r.Packages, pkgs...)

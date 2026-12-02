@@ -770,6 +770,8 @@ func TestAnAssertionToATypeParameterRetainsEveryMethodOfEveryType(t *testing.T) 
 		{"errors-as-value-in-a-generic.txtar", "tpasvalue", "failure.Resume"},
 		{"errors-as-type-value.txtar", "tpastypevalue", "failure.Resume"},
 		{"assert-slice-of-a-type-parameter.txtar", "tpslice", "item.Show"},
+		{"assert-type-parameter-bound-to-a-struct-literal.txtar", "tpstructarg", "holder.P.key"},
+		{"assert-type-parameter-variable-struct.txtar", "tpvarstruct", "inner.Show"},
 	} {
 		t.Run(tc.archive, func(t *testing.T) {
 			t.Parallel()
