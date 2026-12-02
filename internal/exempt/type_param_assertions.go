@@ -15,30 +15,55 @@ import (
 // typeParamAssertionOf is the package whose source writes an assertion whose
 // asserted type is built from a type parameter, or whose operand's interface is
 // ([opensAssertion]), or instantiates a generic function of the standard library
-// with an interface or a type parameter where that function asserts so
-// ([stdAssertions]): the program's own first, then a package outside the program
-// that belongs to a module, read alike. Each instantiation decides what such an
-// assertion asserts, so any type may answer it with any of its methods.
+// that asserts so ([stdAssertions]): the program's own packages and its programs run
+// on their own first, then every package outside the program they import at any
+// depth, read alike. A package whose source the load cannot read whole, or whose
+// origin it does not know, counts as one that does. Each instantiation decides what
+// such an assertion asserts, so any type may answer it with any of its methods.
 func typeParamAssertionOf(in *Program) (*types.Package, bool) {
 	program, found := programAssertsTypeParam(in)
 	if found != nil {
 		return found, true
 	}
 	std := stdAssertions{sources: in.sources, known: make(map[string]bool)}
-	for _, p := range in.Facts.Program() {
-		if p.TypesInfo == nil {
-			continue
-		}
-		if pkg, asserts := std.instantiated(p.TypesInfo, program); asserts {
-			return pkg, true
-		}
+	roots, found := ownInstantiations(in, &std, program)
+	if found != nil {
+		return found, true
 	}
-	for _, pkg := range dependencies(program) {
+	for _, pkg := range dependencies(roots, program) {
 		if dependencyAssertsTypeParam(in, &std, program, pkg) {
 			return pkg, true
 		}
 	}
 	return nil, false
+}
+
+// ownInstantiations is the packages the program's packages and its programs run on
+// their own are, and the first of them that instantiates an asserting generic of the
+// standard library, or a program that writes such an assertion, nil where none does.
+func ownInstantiations(in *Program, std *stdAssertions, program map[*types.Package]bool) (roots []*types.Package, found *types.Package) {
+	for _, p := range in.Facts.Program() {
+		if p.TypesInfo == nil {
+			continue
+		}
+		roots = append(roots, p.Types)
+		if pkg, asserts := std.instantiated(p.TypesInfo, program); asserts {
+			return roots, pkg
+		}
+	}
+	for _, run := range in.Result.Programs {
+		if run.File == nil || run.Info == nil {
+			continue
+		}
+		roots = append(roots, run.Package)
+		if assertsTypeParam(run.File, run.Info) {
+			return roots, run.Package
+		}
+		if pkg, asserts := std.instantiated(run.Info, program); asserts {
+			return roots, pkg
+		}
+	}
+	return roots, nil
 }
 
 // programAssertsTypeParam is the program's packages, and the first of them whose
@@ -58,16 +83,21 @@ func programAssertsTypeParam(in *Program) (map[*types.Package]bool, *types.Packa
 	return program, found
 }
 
-// dependencyAssertsTypeParam reports whether the source of one package outside the
-// program that belongs to a module writes such an assertion or such an
-// instantiation of the standard library, as the program's own source is read.
+// dependencyAssertsTypeParam reports whether one package outside the program counts
+// as writing such an assertion: a module's package whose source writes one or such an
+// instantiation of the standard library, as the program's own source is read, or
+// whose source the load cannot read whole, and a package of unknown origin. A
+// package of the standard library is read only through its generics' instantiations.
 func dependencyAssertsTypeParam(in *Program, std *stdAssertions, program map[*types.Package]bool, pkg *types.Package) bool {
-	if !in.sources.InModule(pkg) {
+	switch in.sources.Origin(pkg) {
+	case load.StandardOrigin:
 		return false
+	case load.UnknownOrigin:
+		return !pseudoPackage(pkg)
 	}
 	source, read := in.sources.Read(pkg)
-	if !read {
-		return false
+	if !read || !source.Complete {
+		return true
 	}
 	if slices.ContainsFunc(source.Files, func(f *ast.File) bool { return assertsTypeParam(f, source.Info) }) {
 		return true
@@ -76,13 +106,21 @@ func dependencyAssertsTypeParam(in *Program, std *stdAssertions, program map[*ty
 	return asserts
 }
 
-// dependencies is every package the program imports at any depth that is not one of
-// its own, ordered by path.
-func dependencies(program map[*types.Package]bool) []*types.Package {
+// pseudoPackage reports whether pkg is unsafe or cgo's C, which no load lists and
+// which declare no code an assertion could stand in.
+func pseudoPackage(pkg *types.Package) bool {
+	return pkg == types.Unsafe || pkg.Path() == "unsafe" || pkg.Path() == "C"
+}
+
+// dependencies is every package roots import at any depth that is not one of the
+// program's, ordered by path.
+func dependencies(roots []*types.Package, program map[*types.Package]bool) []*types.Package {
 	seen := make(map[*types.Package]bool)
 	var queue, found []*types.Package
-	for pkg := range program {
-		queue = append(queue, pkg)
+	for _, pkg := range roots {
+		if pkg != nil {
+			queue = append(queue, pkg)
+		}
 	}
 	for len(queue) > 0 {
 		pkg := queue[0]
@@ -140,8 +178,9 @@ func assertingFunc(obj types.Object) bool {
 }
 
 // opensAssertion reports whether one node is such an assertion: a type assertion,
-// the x.(type) of a type switch, a type switch case, errors.As and errors.AsType
-// ([facts.ErrorsAsTarget]), errors.As whose target's type is known only at run time
+// the x.(type) of a type switch, a type switch case, errors.As and errors.AsType by
+// their target ([facts.ErrorsAsTarget]) or the error they inspect
+// ([facts.ErrorsOperand]), errors.As whose target's type is known only at run time
 // ([facts.ErrorsAsOpaque]), and reflect.TypeAssert. An operand's type is always an
 // interface, so one test serves both sides.
 func opensAssertion(n ast.Node, info *types.Info) bool {
@@ -151,7 +190,7 @@ func opensAssertion(n ast.Node, info *types.Info) bool {
 	case *ast.TypeSwitchStmt:
 		return slices.ContainsFunc(caseTypes(n, info), openType)
 	case *ast.CallExpr:
-		if openType(facts.ErrorsAsTarget(info, n)) || facts.ErrorsAsOpaque(info, n) {
+		if openType(facts.ErrorsAsTarget(info, n)) || openType(facts.ErrorsOperand(info, n)) || facts.ErrorsAsOpaque(info, n) {
 			return true
 		}
 		t, is := reflectInstance(info, n.Fun, reflectTypeAssert)
@@ -175,19 +214,26 @@ type stdAssertions struct {
 	known   map[string]bool // by package path, receiver type name and function name
 }
 
-// instantiated is the package of the first generic function of the standard library
-// one package's code instantiates with a type argument that is an interface or
-// built from a type parameter, and whose body asserts so.
+// instantiated is the package of the first generic function one package's code
+// instantiates, by a call or as a value, that is the standard library's and asserts
+// so, whatever its type arguments: a closed composite argument such as []I still
+// dispatches through the interface it holds. A generic of unknown origin counts as
+// asserting; one of a module is read as that module's source.
 func (s *stdAssertions) instantiated(info *types.Info, program map[*types.Package]bool) (*types.Package, bool) {
 	ids := slices.Collect(maps.Keys(info.Instances))
 	slices.SortFunc(ids, func(a, b *ast.Ident) int { return int(a.Pos() - b.Pos()) })
 	for _, id := range ids {
-		inst := info.Instances[id]
 		fn, isFunc := info.Uses[id].(*types.Func)
-		if !isFunc || fn.Pkg() == nil || program[fn.Pkg()] || s.sources.InModule(fn.Pkg()) || answeredAtCall(fn) {
+		if !isFunc || fn.Pkg() == nil || program[fn.Pkg()] {
 			continue
 		}
-		if slices.ContainsFunc(slices.Collect(inst.TypeArgs.Types()), openArgument) && s.asserts(fn, nil) {
+		switch s.sources.Origin(fn.Pkg()) {
+		case load.ModuleOrigin:
+			continue
+		case load.UnknownOrigin:
+			return fn.Pkg(), true
+		}
+		if !answeredAtCall(fn) && s.asserts(fn, nil) {
 			return fn.Pkg(), true
 		}
 	}
@@ -207,16 +253,10 @@ func answeredAtCall(fn *types.Func) bool {
 	return false
 }
 
-// openArgument reports whether a type argument leaves what an assertion to it
-// asserts open: an interface, a type parameter, or a type built from one.
-func openArgument(t types.Type) bool {
-	return types.IsInterface(t) || len(facts.TypeParamsIn(t)) > 0
-}
-
 // asserts reports whether the body of one generic function of the standard library
 // writes such an assertion, or instantiates a generic function that does with a type
 // argument built from its own type parameters. A function whose source or body the
-// load does not hold counts as asserting, since nothing rules it out. within is the
+// load does not hold whole counts as asserting, since nothing rules it out. within is the
 // source reading the function's package was read in, when the caller holds it.
 func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	key := fn.Pkg().Path() + "." + fn.Name()
@@ -230,7 +270,7 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	source := within
 	if source == nil || !readsPackage(source, fn.Pkg().Path()) {
 		read, ok := s.sources.Read(fn.Pkg())
-		if !ok {
+		if !ok || !read.Complete {
 			s.known[key] = true
 			return true
 		}
@@ -242,24 +282,38 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	return held
 }
 
-// passesOn reports whether one generic body instantiates a generic function that
-// asserts so with a type argument built from a type parameter.
+// passesOn reports whether one generic body forwards to a generic that asserts so:
+// a generic function it instantiates with a type argument built from a type
+// parameter, or a method, by a call, a value or an expression, of a generic type it
+// instantiates so, each followed to its declaration.
 func (s *stdAssertions) passesOn(body *ast.BlockStmt, source *load.Source) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
-		id, isIdent := n.(*ast.Ident)
-		if found || !isIdent {
-			return !found
-		}
-		inst, instantiated := source.Info.Instances[id]
-		callee, isFunc := source.Info.Uses[id].(*types.Func)
-		if instantiated && isFunc && callee.Pkg() != nil &&
-			slices.ContainsFunc(slices.Collect(inst.TypeArgs.Types()), func(t types.Type) bool { return len(facts.TypeParamsIn(t)) > 0 }) {
-			found = s.asserts(callee, source)
+		if id, isIdent := n.(*ast.Ident); isIdent && !found {
+			if callee, forwards := forwardedTo(source.Info, id); forwards {
+				found = s.asserts(callee, source)
+			}
 		}
 		return !found
 	})
 	return found
+}
+
+// forwardedTo is the generic one identifier of a generic body forwards to, its
+// origin for a method of an instantiated generic type, and false where it forwards
+// to none built from a type parameter.
+func forwardedTo(info *types.Info, id *ast.Ident) (*types.Func, bool) {
+	callee, isFunc := info.Uses[id].(*types.Func)
+	if !isFunc || callee.Pkg() == nil {
+		return nil, false
+	}
+	if inst, instantiated := info.Instances[id]; instantiated {
+		return callee, slices.ContainsFunc(slices.Collect(inst.TypeArgs.Types()), openType)
+	}
+	if recv := callee.Signature().Recv(); recv != nil && openType(recv.Type()) {
+		return callee.Origin(), true
+	}
+	return nil, false
 }
 
 // readsPackage reports whether a source reading is of the package at path.
@@ -301,11 +355,11 @@ func declaredOn(source *load.Source, d *ast.FuncDecl, recv string) bool {
 }
 
 // retainEveryMethod appends, for an assertion to a type parameter that pkg's source
-// writes, every method of every defined type the program declares and every embedded
-// field a method can be promoted through, each held whatever else is live at its own
-// declaration: the instantiation decides the interface, so no method set can be ruled
-// out, and the file that writes the assertion, a test's included, never makes the
-// retention a test's evidence.
+// writes, every method of every defined type the program declares, every embedded
+// field a method can be promoted through, and every method of an interface embedded
+// in a struct, which a promoted call dispatches through. Each is held whatever else is
+// live, with production standing wherever it or the assertion is written: the
+// instantiation decides the interface, so no method set can be ruled out.
 func retainEveryMethod(in *Program, pkg *types.Package, retained []Exemption) ([]Exemption, error) {
 	detail := "asserts what each instantiation of a type-parameter assertion in " + pkg.Path() + " decides"
 	for _, member := range declaredMembers(in) {
@@ -319,14 +373,15 @@ func retainEveryMethod(in *Program, pkg *types.Package, retained []Exemption) ([
 		}
 		retained = append(retained, Exemption{
 			ID: id, Class: string(vocab.InterfaceSatisfaction), Detail: detail, Consumer: consumer,
-			File: in.Resolve.File(member.Pos()), Site: site, Build: in.Resolve.Build(member.Pos()),
+			File: in.Resolve.File(member.Pos()), Site: site, Build: in.Resolve.Build(member.Pos()), Production: true,
 		})
 	}
 	return retained, nil
 }
 
-// declaredMembers is every method, generic ones included, and every embedded field
-// of every defined type that is no interface a package of the target declares.
+// declaredMembers is, for every type a package of the target declares, every method
+// of a defined type that is no interface, generic ones included, and the promotion
+// members of its struct type and of a struct type an alias names ([structMembers]).
 func declaredMembers(in *Program) []types.Object {
 	var members []types.Object
 	for _, p := range in.Facts.Packages() {
@@ -335,30 +390,77 @@ func declaredMembers(in *Program) []types.Object {
 		}
 		scope := p.Types.Scope()
 		for _, name := range scope.Names() {
-			obj, declared := scope.Lookup(name).(*types.TypeName)
-			if !declared {
-				continue
-			}
-			if named, isNamed := obj.Type().(*types.Named); isNamed && !types.IsInterface(named) {
-				members = append(members, methodSetMembers(named)...)
+			if obj, declared := scope.Lookup(name).(*types.TypeName); declared {
+				members = typeMembers(obj, members)
 			}
 		}
 	}
 	return members
 }
 
-// methodSetMembers is every method one defined type declares, generic ones
-// included, and every embedded field of its struct type.
-func methodSetMembers(named *types.Named) []types.Object {
-	var members []types.Object
+// typeMembers appends the members one declared type contributes: an alias the
+// promotion members of the struct it names, a defined type that is no interface its
+// methods and the promotion members of its struct type.
+func typeMembers(obj *types.TypeName, members []types.Object) []types.Object {
+	if obj.IsAlias() {
+		return structMembers(types.Unalias(obj.Type()), members)
+	}
+	named, isNamed := obj.Type().(*types.Named)
+	if !isNamed || types.IsInterface(named) {
+		return members
+	}
 	for m := range named.Methods() {
 		members = append(members, m)
 	}
-	if st, isStruct := named.Underlying().(*types.Struct); isStruct {
-		for field := range st.Fields() {
-			if field.Embedded() {
-				members = append(members, field)
-			}
+	return structMembers(named.Underlying(), members)
+}
+
+// structMembers appends, for a struct type and each struct type literal its fields
+// hold through a pointer, a slice, an array, a map or a channel, every embedded field
+// and every method of an interface a field embeds. A defined type's fields are its
+// own declaration's.
+func structMembers(t types.Type, members []types.Object) []types.Object {
+	u := types.Unalias(t)
+	if elem, holds := elementOf(u); holds {
+		return structMembers(elem, members)
+	}
+	st, isStruct := u.(*types.Struct)
+	if !isStruct {
+		return members
+	}
+	for field := range st.Fields() {
+		if field.Embedded() {
+			members = append(members, field)
+			members = embeddedInterfaceMethods(field.Type(), members)
+		}
+		members = structMembers(field.Type(), members)
+	}
+	return members
+}
+
+// elementOf is the element type of a pointer, a slice, an array, a map or a channel.
+func elementOf(t types.Type) (types.Type, bool) {
+	switch u := t.(type) {
+	case *types.Pointer:
+		return u.Elem(), true
+	case *types.Slice:
+		return u.Elem(), true
+	case *types.Array:
+		return u.Elem(), true
+	case *types.Chan:
+		return u.Elem(), true
+	case *types.Map:
+		return u.Elem(), true
+	}
+	return nil, false
+}
+
+// embeddedInterfaceMethods appends every method of the interface an embedded field's
+// type is, through which a call promoted from the struct dispatches.
+func embeddedInterfaceMethods(t types.Type, members []types.Object) []types.Object {
+	if iface, isInterface := t.Underlying().(*types.Interface); isInterface {
+		for m := range iface.Methods() {
+			members = append(members, m)
 		}
 	}
 	return members

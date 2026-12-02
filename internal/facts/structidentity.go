@@ -3,6 +3,8 @@ package facts
 import (
 	"go/ast"
 	"go/types"
+	"maps"
+	"slices"
 
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
 	"golang.org/x/tools/go/packages"
@@ -101,4 +103,62 @@ func typedIn(info *types.Info, lit literalStruct) *types.Struct {
 		return st
 	}
 	return lit.st
+}
+
+// shaped is every struct type literal the walked files write whose fields carry the
+// names, tags and embedding of st's in order, whatever their types: an assertion to
+// st, a type parameter's substitution included, compares identity with each.
+func (l *literalStructs) shaped(st *types.Struct) []*types.Struct {
+	keys := slices.Sorted(maps.Keys(l.byKey))
+	var found []*types.Struct
+	for _, key := range keys {
+		for _, lit := range l.byKey[key] {
+			if sameShape(lit.st, st) {
+				found = append(found, lit.st)
+			}
+		}
+	}
+	return found
+}
+
+// sameShape reports whether two struct types declare fields of the same names, tags
+// and embedding in the same order.
+func sameShape(a, b *types.Struct) bool {
+	if a.NumFields() != b.NumFields() {
+		return false
+	}
+	for i := range a.NumFields() {
+		x, y := a.Field(i), b.Field(i)
+		if x.Name() != y.Name() || x.Embedded() != y.Embedded() || a.Tag(i) != b.Tag(i) {
+			return false
+		}
+	}
+	return true
+}
+
+// structsIn is every struct type literal one type is built of, through its pointer,
+// slice, array, channel and map element types and the fields of each struct.
+func structsIn(t types.Type) []*types.Struct {
+	var found []*types.Struct
+	seen := make(map[types.Type]bool)
+	stack := []types.Type{t}
+	for len(stack) > 0 {
+		cur := types.Unalias(stack[len(stack)-1])
+		stack = stack[:len(stack)-1]
+		if cur == nil || seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		if st, isStruct := cur.(*types.Struct); isStruct {
+			found = append(found, st)
+			for field := range st.Fields() {
+				stack = append(stack, field.Type())
+			}
+			continue
+		}
+		for _, pair := range componentPairs(cur, cur) {
+			stack = append(stack, pair[0], pair[1])
+		}
+	}
+	return found
 }

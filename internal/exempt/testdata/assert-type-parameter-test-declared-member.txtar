@@ -1,0 +1,28 @@
+The program asserts its type parameter, and a test file declares a type with a method
+nothing calls: that method is retained with production standing.
+
+-- go.mod --
+module example.com/tptestdecl
+
+go 1.27.1
+-- main.go --
+// Command tptestdecl asserts through a generic helper.
+package main
+
+func as[T any](x any) T { return x.(T) }
+
+func main() { println(as[int](1)) }
+-- main_test.go --
+package main
+
+import "testing"
+
+type probe struct{}
+
+func (probe) Spare() {}
+
+func TestAs(t *testing.T) {
+	if as[int](2) != 2 {
+		t.Fatal("as")
+	}
+}

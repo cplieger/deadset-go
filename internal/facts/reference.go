@@ -717,8 +717,10 @@ func (p *referencePass) inspectExcept(node ast.Node, encl inventory.SymbolID, sk
 			p.markRange(n)
 		case *ast.TypeAssertExpr:
 			p.markAssert(n.Type)
+			p.readAssertedStructs(n.Type, encl)
 		case *ast.TypeSwitchStmt:
 			p.markCaseAsserts(n)
+			p.readCaseStructs(n, encl)
 		case *ast.CallExpr:
 			p.markCallee(n.Fun)
 			p.markDelete(n, nil)

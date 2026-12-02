@@ -6,6 +6,8 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -824,5 +826,83 @@ func TestAStandardLibraryGenericWithNoSourceCountsAsAsserting(t *testing.T) {
 	fn := types.NewFunc(token.NoPos, types.NewPackage("encoding/unread", "unread"), "Read", types.NewSignatureType(nil, nil, nil, nil, nil, false))
 	if !std.asserts(fn, nil) {
 		t.Errorf("stdAssertions.asserts(%s) = false over a load holding no source of it, want true", fn.FullName())
+	}
+}
+
+// A dependency whose source the load can no longer read whole, here one file gone
+// after the load, counts as writing an assertion to a type parameter, whether a
+// sibling file is still read or none is.
+func TestADependencyWithAnIncompleteSourceCountsAsAsserting(t *testing.T) {
+	t.Parallel()
+	for _, gone := range [][]string{{"as.go"}, {"as.go", "serve.go"}} {
+		t.Run(strings.Join(gone, "+"), func(t *testing.T) {
+			t.Parallel()
+			in := inputOf(t, "assert-type-parameter-in-a-removed-dependency-file.txtar", Options{})
+			for _, name := range gone {
+				if err := os.Remove(filepath.Join(in.Root, "dep", name)); err != nil {
+					t.Fatalf("Setup: remove dep/%s: %v", name, err)
+				}
+			}
+			found, err := InterfaceSatisfactionDetector(in)
+			if err != nil {
+				t.Fatalf("InterfaceSatisfactionDetector error: %v", err)
+			}
+			got := refsOf(in, retainedSet(found))
+			if !slices.Contains(got, "go://example.com/tpgone#item.Run") {
+				t.Errorf("InterfaceSatisfactionDetector with dep/%v removed retained %v, want item.Run among them", gone, got)
+			}
+		})
+	}
+}
+
+// A generic of the standard library that forwards to an asserting method through a
+// method value of a generic type it instantiates with its own type parameter counts
+// as asserting.
+func TestAStandardLibraryGenericForwardingThroughAMethodValueCountsAsAsserting(t *testing.T) {
+	t.Parallel()
+	const src = `package fakestd
+
+type caster[T any] struct{}
+
+func (caster[T]) Read(x any) T { return x.(T) }
+
+func New[T any]() func(any) T { return caster[T]{}.Read }
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fakestd.go", src, 0)
+	if err != nil {
+		t.Fatalf("Setup: parse: %v", err)
+	}
+	info := &types.Info{
+		Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+		Types: make(map[ast.Expr]types.TypeAndValue), Instances: make(map[*ast.Ident]types.Instance),
+	}
+	pkg, err := new(types.Config).Check("fakestd", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatalf("Setup: check: %v", err)
+	}
+	fn, _ := pkg.Scope().Lookup("New").(*types.Func)
+	std := stdAssertions{sources: (&load.Result{}).Sources(), known: make(map[string]bool)}
+	if !std.asserts(fn, &load.Source{Fset: fset, Info: info, Files: []*ast.File{file}}) {
+		t.Errorf("stdAssertions.asserts(%s) = false, want true: New forwards to caster[T].Read, which asserts T", fn.FullName())
+	}
+}
+
+// A member a test file declares keeps the retention's production standing, so a
+// production run holds it rather than counting it as a test's evidence.
+func TestATestDeclaredMemberIsHeldUnderAProductionRun(t *testing.T) {
+	t.Parallel()
+	in := inputOf(t, "assert-type-parameter-test-declared-member.txtar", Options{})
+	in.Mode = facts.Mode{Production: true}
+	computed, err := Compute(in, goDetectors())
+	if err != nil {
+		t.Fatalf("Compute error: %v", err)
+	}
+	const want = "go://example.com/tptestdecl#probe.Spare"
+	if got := refsOf(in, retainedSet(computed.Held)); !slices.Contains(got, want) {
+		t.Errorf("Compute under a production run held %v, want %s among them", got, want)
+	}
+	if got := refsOf(in, retainedSet(computed.TestEvidence)); slices.Contains(got, want) {
+		t.Errorf("Compute under a production run counted %s as test evidence (%v), want it held", want, got)
 	}
 }

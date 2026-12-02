@@ -178,3 +178,35 @@ func (p *referencePass) readIdentityField(field *types.Var, site *identityRead) 
 		p.add(site.encl, to, site.pos, RefRead, viaStructIdentity)
 	}
 }
+
+// readAssertedStructs records, for a type assertion whose asserted type is built of a
+// struct type literal, a read of every field identity compares against each struct
+// literal of the same field names the program writes: the assertion succeeds only
+// while those fields stay, and a type parameter's substitution decides the rest.
+func (p *referencePass) readAssertedStructs(typ ast.Expr, encl inventory.SymbolID) {
+	if typ == nil {
+		return
+	}
+	asserted := p.info.TypeOf(typ)
+	if asserted == nil {
+		return
+	}
+	site := &identityRead{read: make(map[inventory.SymbolID]bool), encl: encl, pos: typ.Pos()}
+	for _, st := range structsIn(asserted) {
+		for _, lit := range p.literals.shaped(st) {
+			p.readIdentity(st, lit, site)
+		}
+	}
+}
+
+// readCaseStructs records what [referencePass.readAssertedStructs] records for each
+// case type of one type switch.
+func (p *referencePass) readCaseStructs(s *ast.TypeSwitchStmt, encl inventory.SymbolID) {
+	for _, stmt := range s.Body.List {
+		if clause, isClause := stmt.(*ast.CaseClause); isClause {
+			for _, typ := range clause.List {
+				p.readAssertedStructs(typ, encl)
+			}
+		}
+	}
+}

@@ -32,6 +32,11 @@ const mainFunction = "main"
 type programFile struct {
 	Info *types.Info
 
+	// File is the program's syntax, and Package what checking it declared, whose
+	// imports are the packages the program builds with.
+	File    *ast.File
+	Package *types.Package
+
 	// Imports is the path of every package the file imports, a blank or dot import's
 	// included, whose initialization runs whenever the program does.
 	Imports []string
@@ -131,20 +136,22 @@ func checkProgramFiles(ctx context.Context, fset *token.FileSet, names scope.Roo
 		}
 		info := &types.Info{
 			Types:      make(map[ast.Expr]types.TypeAndValue),
+			Defs:       make(map[*ast.Ident]types.Object),
 			Uses:       make(map[*ast.Ident]types.Object),
+			Instances:  make(map[*ast.Ident]types.Instance),
 			Selections: make(map[*ast.SelectorExpr]*types.Selection),
 		}
 		conf := &types.Config{GoVersion: version, Importer: imports, Sizes: sizes, Error: func(error) {}}
 		// The errors are dropped by the Error function above: a program the
 		// configuration cannot fully check still names what it resolved.
-		_, _ = conf.Check(mainPackageName, fset, []*ast.File{f}, info)
+		checked, _ := conf.Check(mainPackageName, fset, []*ast.File{f}, info)
 		var imported []string
 		for _, spec := range f.Imports {
 			if path, err := strconv.Unquote(spec.Path.Value); err == nil {
 				imported = append(imported, path)
 			}
 		}
-		held = append(held, programFile{Info: info, Imports: imported})
+		held = append(held, programFile{Info: info, File: f, Package: checked, Imports: imported})
 	}
 	return held, imports.loaded
 }

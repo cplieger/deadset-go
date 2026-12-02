@@ -10,9 +10,9 @@ import (
 
 // The bounds of a chain search and of the sites one assertion derives. Past
 // maxRoutes or maxDepth a search answers one route with no site of its own, and
-// past maxDerived a type and an asserted interface keep one further site held by
-// the assertion alone: each drops holders it could not enumerate, which retains
-// more and never less.
+// past maxDerived a type and an asserted interface keep one further site per
+// assertion holder, held by that assertion alone: each drops holders it could not
+// enumerate, which retains more and never less, and no live assertion loses its site.
 const (
 	maxRoutes  = 32
 	maxDepth   = 8
@@ -264,15 +264,18 @@ func (r *derivation) derive(e *derivable, assertion int, to *types.Interface) []
 	var added []derivable
 	for _, route := range r.chains.indexRoutes(e.to, a.operand) {
 		d := r.scan.joined(e, a, to, route)
-		if r.counts[pair] >= maxDerived {
+		overflow := r.counts[pair] >= maxDerived
+		if overflow {
 			d.held, d.decls = []token.Pos{a.site}, []token.Pos{a.holder}
 		}
 		key := pair + "\x00" + d.declsKey()
-		if r.seen[key] || r.counts[pair] > maxDerived {
+		if r.seen[key] {
 			continue
 		}
 		r.seen[key] = true
-		r.counts[pair]++
+		if !overflow {
+			r.counts[pair]++
+		}
 		r.derived = append(r.derived, r.scan.derivedSite(&d, a))
 		added = append(added, d)
 	}

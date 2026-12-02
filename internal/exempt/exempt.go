@@ -143,6 +143,10 @@ type Exemption struct {
 	// Build is the build that compiles the file holding the evidence
 	// ([resolve.Resolver.Build]).
 	Build load.Build
+
+	// Production holds the symbol under every mode, whichever file or build its site
+	// is in: the evidence is no test's ([holdsInMode]).
+	Production bool
 }
 
 // RetainedLocal is one constant a function body declares that a class retains:

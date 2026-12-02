@@ -291,21 +291,16 @@ func (s *conversionScan) errorsAs(c *ast.CallExpr) {
 // to: what the second argument of errors.As points to, and the type argument of
 // errors.AsType. It is nil for any other call.
 func ErrorsAsTarget(info *types.Info, c *ast.CallExpr) types.Type {
-	name := calleeName(c.Fun)
-	fn, isFunc := info.Uses[name].(*types.Func)
-	if name == nil || !isFunc || fn.Pkg() == nil || fn.Pkg().Path() != "errors" {
+	call, ok := errorsCallOf(info, c)
+	if !ok {
 		return nil
 	}
-	switch fn.Name() {
-	case "As":
-		if len(c.Args) == 2 {
-			if pointer, isPointer := types.Unalias(info.TypeOf(c.Args[1])).(*types.Pointer); isPointer {
-				return pointer.Elem()
-			}
-		}
-	case "AsType":
-		if inst, instantiated := info.Instances[name]; instantiated && inst.TypeArgs.Len() == 1 {
-			return inst.TypeArgs.At(0)
+	if call.name == "AsType" {
+		return call.typeArg
+	}
+	if len(call.args) == 2 {
+		if pointer, isPointer := pointerOf(call.args[1]); isPointer {
+			return pointer.Elem()
 		}
 	}
 	return nil
@@ -315,13 +310,63 @@ func ErrorsAsTarget(info *types.Info, c *ast.CallExpr) types.Type {
 // static type is no pointer, such as any(&t): its target type is known only at run
 // time, so the call may assert any interface.
 func ErrorsAsOpaque(info *types.Info, c *ast.CallExpr) bool {
-	name := calleeName(c.Fun)
-	fn, isFunc := info.Uses[name].(*types.Func)
-	if name == nil || !isFunc || fn.Pkg() == nil || fn.Pkg().Path() != "errors" || fn.Name() != "As" || len(c.Args) != 2 {
+	call, ok := errorsCallOf(info, c)
+	if !ok || call.name != "As" || len(call.args) != 2 {
 		return false
 	}
-	_, isPointer := types.Unalias(info.TypeOf(c.Args[1])).(*types.Pointer)
+	_, isPointer := pointerOf(call.args[1])
 	return !isPointer
+}
+
+// ErrorsOperand is the static type of the error a call of errors.As or
+// errors.AsType inspects, and nil for any other call.
+func ErrorsOperand(info *types.Info, c *ast.CallExpr) types.Type {
+	call, ok := errorsCallOf(info, c)
+	if !ok || len(call.args) == 0 {
+		return nil
+	}
+	return call.args[0]
+}
+
+// errorsCall is one call of errors.As or errors.AsType as its parameters receive it.
+type errorsCall struct {
+	typeArg types.Type   // the type argument of errors.AsType
+	name    string       // As or AsType
+	args    []types.Type // the static types of the logical arguments
+}
+
+// errorsCallOf reads one call of errors.As or errors.AsType, a sole multi-valued
+// argument expanded to the values it supplies, which the language lets one call
+// pass as every argument (https://go.dev/ref/spec#Calls).
+func errorsCallOf(info *types.Info, c *ast.CallExpr) (errorsCall, bool) {
+	name := calleeName(c.Fun)
+	fn, isFunc := info.Uses[name].(*types.Func)
+	if name == nil || !isFunc || fn.Pkg() == nil || fn.Pkg().Path() != "errors" || (fn.Name() != "As" && fn.Name() != "AsType") {
+		return errorsCall{}, false
+	}
+	call := errorsCall{name: fn.Name()}
+	if inst, instantiated := info.Instances[name]; instantiated && inst.TypeArgs.Len() == 1 {
+		call.typeArg = inst.TypeArgs.At(0)
+	}
+	if len(c.Args) == 1 {
+		if tuple, isTuple := info.TypeOf(c.Args[0]).(*types.Tuple); isTuple {
+			call.args = gotypes.TupleTypes(tuple)
+			return call, true
+		}
+	}
+	for _, arg := range c.Args {
+		call.args = append(call.args, info.TypeOf(arg))
+	}
+	return call, true
+}
+
+// pointerOf is the pointer type t is, through an alias and a defined pointer type.
+func pointerOf(t types.Type) (*types.Pointer, bool) {
+	if t == nil {
+		return nil, false
+	}
+	pointer, isPointer := types.Unalias(t).Underlying().(*types.Pointer)
+	return pointer, isPointer
 }
 
 // calleeName is the identifier a call names its function by, through a package

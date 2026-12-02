@@ -56,6 +56,10 @@ type Result struct {
 	// compiles and every stage but the root detection leaves alone.
 	Programs []programFile
 
+	// loaded holds the packages loaded on demand to check the programs, the scripts
+	// and the files excluded for cgo, which no unit lists.
+	loaded []*packages.Package
+
 	// Hidden holds every entry with a source file's name that every toolchain read
 	// as absent in a directory holding a listed package or in a package directory of
 	// a unit, and Obscured the directory of each, and of each Go file there the run
@@ -241,10 +245,13 @@ func declaredDirs(pkgs []*packages.Package) map[string]string {
 // Source is one package outside the program read from its source: the files the
 // configuration compiles, parsed into Fset, and what checking them against the
 // load's own packages recorded. A type error leaves what it could not check out.
+// Complete is false where a compiled file could not be read or parsed, or the check
+// reported an error, so the reading may miss what the package's code does.
 type Source struct {
-	Fset  *token.FileSet
-	Info  *types.Info
-	Files []*ast.File
+	Fset     *token.FileSet
+	Info     *types.Info
+	Files    []*ast.File
+	Complete bool
 }
 
 // Sources reads the [Source] of packages of one load, each once outside memory
@@ -254,6 +261,7 @@ type Source struct {
 // root whose names the load gave its files ([scope.Root.Name]).
 type Sources struct {
 	byTypes map[*types.Package]*packages.Package
+	byPath  map[string]*packages.Package
 	read    map[*types.Package]*sourceRead
 	pressed func() bool
 	names   scope.Root
@@ -273,6 +281,7 @@ func (r *Result) Sources() *Sources {
 	c := &Sources{
 		names:   r.root,
 		byTypes: make(map[*types.Package]*packages.Package),
+		byPath:  make(map[string]*packages.Package),
 		read:    make(map[*types.Package]*sourceRead),
 		pressed: memory.Pressed,
 	}
@@ -280,9 +289,12 @@ func (r *Result) Sources() *Sources {
 	for _, consumer := range r.Referencing() {
 		roots = append(roots, consumer.Packages...)
 	}
-	packages.Visit(roots, nil, func(p *packages.Package) {
+	packages.Visit(slices.Concat(roots, r.loaded), nil, func(p *packages.Package) {
 		if p.Types != nil {
 			c.byTypes[p.Types] = p
+			if _, held := c.byPath[p.PkgPath]; !held && p.ForTest == "" {
+				c.byPath[p.PkgPath] = p
+			}
 		}
 	})
 	memory.OnPressureOf(c, (*Sources).drop)
@@ -303,7 +315,7 @@ func (c *Sources) Read(pkg *types.Package) (*Source, bool) {
 	if !c.pressed() {
 		c.read[pkg] = held
 	}
-	p := c.byTypes[pkg]
+	p := c.loadedAs(pkg)
 	c.mu.Unlock()
 	if p != nil {
 		held.source = readSource(c.names, p)
@@ -312,13 +324,44 @@ func (c *Sources) Read(pkg *types.Package) (*Source, bool) {
 	return held.source, held.source != nil
 }
 
-// InModule reports whether the loaded package pkg belongs to a module, which a
-// package of the standard library does not.
-func (c *Sources) InModule(pkg *types.Package) bool {
+// PackageOrigin is where a package's code comes from, as the load knows it.
+type PackageOrigin uint8
+
+const (
+	// UnknownOrigin is a package the load holds no package of, by its types or its path.
+	UnknownOrigin PackageOrigin = iota
+	// ModuleOrigin is a package of a module.
+	ModuleOrigin
+	// StandardOrigin is a package of the standard library, which belongs to no module.
+	StandardOrigin
+)
+
+// Origin is where the package pkg comes from, read by its types and otherwise by its
+// path, so a second type check's own reading of a package answers as the load's does.
+func (c *Sources) Origin(pkg *types.Package) PackageOrigin {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p := c.byTypes[pkg]
-	return p != nil && p.Module != nil
+	p := c.loadedAs(pkg)
+	switch {
+	case p == nil:
+		return UnknownOrigin
+	case p.Module != nil:
+		return ModuleOrigin
+	default:
+		return StandardOrigin
+	}
+}
+
+// loadedAs is the loaded package pkg is, by its types and otherwise by its path, and
+// nil where the load holds none. The caller holds c.mu.
+func (c *Sources) loadedAs(pkg *types.Package) *packages.Package {
+	if pkg == nil {
+		return nil
+	}
+	if p := c.byTypes[pkg]; p != nil {
+		return p
+	}
+	return c.byPath[pkg.Path()]
 }
 
 // drop forgets every source c read, without waiting for a read in progress.
@@ -334,13 +377,17 @@ func (c *Sources) drop() {
 func readSource(names scope.Root, p *packages.Package) *Source {
 	fset := token.NewFileSet()
 	var files []*ast.File
+	complete := true
 	for _, name := range p.CompiledGoFiles {
 		src, err := os.ReadFile(name)
 		if err != nil {
+			complete = false
 			continue
 		}
 		if f, err := names.Parse(fset, name, src, parser.SkipObjectResolution); err == nil && f.Name.Name == p.Name {
 			files = append(files, f)
+		} else {
+			complete = false
 		}
 	}
 	if len(files) == 0 {
@@ -352,11 +399,11 @@ func readSource(names scope.Root, p *packages.Package) *Source {
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Instances: make(map[*ast.Ident]types.Instance),
 	}
-	conf := types.Config{Importer: importer{pkg: p}, Error: func(error) {}}
-	// The Error function above drops every error: a package the configuration
-	// cannot fully check still answers what it resolved.
+	conf := types.Config{Importer: importer{pkg: p}, Error: func(error) { complete = false }}
+	// The Error function above records an error and drops it: a package the
+	// configuration cannot fully check still answers what it resolved.
 	_, _ = conf.Check(p.PkgPath, fset, files, info)
-	return &Source{Fset: fset, Files: files, Info: info}
+	return &Source{Fset: fset, Files: files, Info: info, Complete: complete}
 }
 
 // TypesIDs is the [PackageID] of every package the load reads, the target's

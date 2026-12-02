@@ -161,6 +161,7 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 	}
 	r.Hidden, r.Obscured = top.obscured(&r)
 	r.Unlisted, r.unlisted = unlistedDirs(l.unlisted), l.unlisted
+	r.loaded = l.loaded
 	left, files := r.leftOutPackages(l.loaded, l.unloaded)
 	compiled, counted := compiledFiles(&r, l.loaded)
 	r.settlement = settlement{

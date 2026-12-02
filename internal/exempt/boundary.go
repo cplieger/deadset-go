@@ -537,10 +537,13 @@ func parameterNamed(info *types.Info, arg ast.Expr) *types.Var {
 }
 
 // holdsInMode reports whether the evidence one exemption found holds under the run's
-// mode: every exemption in the plain mode, and in a production one an exemption whose
-// evidence the mode classifies as no test code, as it classifies that file's
-// references ([facts.Mode.TestCode]).
+// mode: every exemption in the plain mode and every one with production standing,
+// and in a production one an exemption whose evidence the mode classifies as no test
+// code, as it classifies that file's references ([facts.Mode.TestCode]).
 func holdsInMode(e *Exemption, m facts.Mode) bool {
+	if e.Production {
+		return true
+	}
 	_, testFile := inventory.IsTestFile(e.File)
 	return !m.Production || !m.TestCode(e.Build, e.Build.TestCode(testFile))
 }

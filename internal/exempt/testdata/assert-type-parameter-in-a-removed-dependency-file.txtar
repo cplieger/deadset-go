@@ -1,0 +1,62 @@
+A dependency's exported function asserts through its own generic helper, declared in
+a second file of the dependency. Removing that file after the load leaves a source
+reading that cannot see the assertion, so the rule fires on the incomplete reading.
+
+-- go.mod --
+module example.com/tpgone
+
+go 1.27.1
+
+require example.com/dep v0.0.0
+
+replace example.com/dep => ./dep
+-- main.go --
+// Command tpgone hands an item to the dependency.
+package main
+
+import "example.com/dep"
+
+type item struct{}
+
+// Mark completes dep.Base.
+func (item) Mark() {}
+
+// Run is called only by the dependency, through its generic assertion.
+func (item) Run() { println("run") }
+
+type counter struct{ n int }
+
+func (c counter) count() int { return c.n }
+
+func (counter) Reset() counter { return counter{} }
+
+func main() {
+	dep.Serve(item{})
+	println(counter{n: 1}.count())
+}
+-- dep/go.mod --
+module example.com/dep
+
+go 1.27.1
+-- dep/serve.go --
+// Package dep runs what it is handed.
+package dep
+
+// Base is what Serve takes.
+type Base interface{ Mark() }
+
+type runner interface{ Run() }
+
+// Serve runs x where it can.
+func Serve(x Base) {
+	if r, ok := as[runner](x); ok {
+		r.Run()
+	}
+}
+-- dep/as.go --
+package dep
+
+func as[T any](x Base) (T, bool) {
+	t, ok := x.(T)
+	return t, ok
+}
