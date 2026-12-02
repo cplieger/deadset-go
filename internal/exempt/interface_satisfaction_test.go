@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
+	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/roots"
 	spec "github.com/cplieger/deadset-spec/v8"
 	"github.com/cplieger/deadset-spec/v8/vocab"
@@ -809,5 +810,16 @@ func TestATestFilesAssertionToATypeParameterRetainsAsProductionEvidence(t *testi
 		if strings.HasSuffix(e.File, "_test.go") {
 			t.Errorf("InterfaceSatisfactionDetector(assert-type-parameter-in-a-test-file.txtar) held %s at %s, a test file, want the member's own declaration", e.ID, e.File)
 		}
+	}
+}
+
+// A generic function of the standard library whose source the load does not hold
+// counts as asserting on its type parameter, so the rule fires rather than skips it.
+func TestAStandardLibraryGenericWithNoSourceCountsAsAsserting(t *testing.T) {
+	t.Parallel()
+	std := stdAssertions{sources: (&load.Result{}).Sources(), known: make(map[string]bool)}
+	fn := types.NewFunc(token.NoPos, types.NewPackage("encoding/unread", "unread"), "Read", types.NewSignatureType(nil, nil, nil, nil, nil, false))
+	if !std.asserts(fn, nil) {
+		t.Errorf("stdAssertions.asserts(%s) = false over a load holding no source of it, want true", fn.FullName())
 	}
 }

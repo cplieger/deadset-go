@@ -204,8 +204,9 @@ func openArgument(t types.Type) bool {
 
 // asserts reports whether the body of one generic function of the standard library
 // writes such an assertion, or instantiates a generic function that does with a type
-// argument built from its own type parameters. within is the source reading the
-// function's package was read in, when the caller holds it.
+// argument built from its own type parameters. A function whose source or body the
+// load does not hold counts as asserting, since nothing rules it out. within is the
+// source reading the function's package was read in, when the caller holds it.
 func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	key := fn.Pkg().Path() + "." + fn.Name()
 	if r := fn.Signature().Recv(); r != nil {
@@ -219,12 +220,13 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	if source == nil || !readsPackage(source, fn.Pkg().Path()) {
 		read, ok := s.sources.Read(fn.Pkg())
 		if !ok {
-			return false
+			s.known[key] = true
+			return true
 		}
 		source = read
 	}
 	body := funcBody(source, fn)
-	held := body != nil && (assertsTypeParam(body, source.Info) || s.passesOn(body, source))
+	held := body == nil || assertsTypeParam(body, source.Info) || s.passesOn(body, source)
 	s.known[key] = held
 	return held
 }
