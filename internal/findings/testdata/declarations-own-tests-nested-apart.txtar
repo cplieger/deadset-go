@@ -1,0 +1,39 @@
+A command, an internal package only its own test uses, and a nested module
+example.com/other that requires the target and imports nothing of it.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- main.go --
+package main
+
+func main() { println(1) }
+-- internal/githubrest/fetch.go --
+package githubrest
+
+// Fetch is called by its own test alone.
+func Fetch() int { return 1 }
+-- internal/githubrest/fetch_test.go --
+package githubrest
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	if Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}
+-- tools/go.mod --
+module example.com/other
+
+go 1.27
+
+require example.com/app v0.0.0
+
+replace example.com/app => ../
+-- tools/tools.go --
+package tools
+
+// Tool is what the nested module declares.
+func Tool() int { return 2 }

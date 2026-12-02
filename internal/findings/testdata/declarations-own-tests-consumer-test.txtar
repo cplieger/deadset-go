@@ -1,0 +1,53 @@
+A command whose package only its own test uses in the target, and a consumer whose
+test file uses the package too.
+
+-- target/go.mod --
+module example.com/app
+
+go 1.27
+-- target/main.go --
+package main
+
+func main() { println(1) }
+-- target/githubrest/fetch.go --
+package githubrest
+
+// Fetch is called by tests alone.
+func Fetch() int { return 1 }
+-- target/githubrest/fetch_test.go --
+package githubrest
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	if Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}
+-- user/go.mod --
+module example.com/user
+
+go 1.27
+
+require example.com/app v0.0.0
+
+replace example.com/app => ../target
+-- user/user.go --
+package user
+
+// Name is the consumer's own declaration.
+func Name() string { return "user" }
+-- user/user_test.go --
+package user
+
+import (
+	"testing"
+
+	"example.com/app/githubrest"
+)
+
+func TestUser(t *testing.T) {
+	if githubrest.Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}

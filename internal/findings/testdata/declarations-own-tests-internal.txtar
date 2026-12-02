@@ -1,0 +1,25 @@
+A command and an internal package only its own test uses.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- main.go --
+package main
+
+func main() { println(1) }
+-- internal/githubrest/fetch.go --
+package githubrest
+
+// Fetch is called by its own test alone.
+func Fetch() int { return 1 }
+-- internal/githubrest/fetch_test.go --
+package githubrest
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	if Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}

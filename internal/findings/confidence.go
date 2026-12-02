@@ -28,12 +28,16 @@ func (in *pass) classify(found *Finding, d *draft, row *vocab.Kind) {
 // tests reach that a write-only finding finds read only by test files, which the
 // sweep holds live. Its class is lowered too unless it is a test of dead code, whose
 // class is its own. The lowering is the finding's own: shared keeps the confidence
-// without it.
+// without it. A test-only use finding about a package only its own tests use keeps
+// its class ([roots.TestClasses.OwnTests]).
 func (in *pass) capTestUsed(found *Finding, row *vocab.Kind, testRead bool) {
 	if found.id == "" || found.local {
 		return
 	}
 	symbol := in.symbol(found.id)
+	if row.Code == vocab.TestOnlyUse && symbol != nil && in.Merged != nil && in.Merged.Tests.OwnTests[symbol.Package] {
+		return
+	}
 	dead := !row.HoldsLive && in.Sweep != nil && in.Sweep.TestUsed[found.id]
 	if !dead && (!testRead || symbol == nil || !in.testReached(symbol)) {
 		return

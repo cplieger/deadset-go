@@ -1,0 +1,62 @@
+A command whose code initializes volumes through an interface, and a package only
+its own test imports whose files import no testing package: a fake volume the
+package registers, so its method is held live and sets a flag its test alone reads,
+and a constructor its test alone calls.
+
+-- go.mod --
+module example.com/app
+
+go 1.27.1
+-- volumes/volumes.go --
+package volumes
+
+// Volume is a volume the command initializes.
+type Volume interface{ Initialize() }
+
+var registered []Volume
+
+// Register adds a volume the command initializes.
+func Register(v Volume) { registered = append(registered, v) }
+
+// Prepare initializes every registered volume.
+func Prepare() int {
+	for _, v := range registered {
+		v.Initialize()
+	}
+	return len(registered)
+}
+-- main.go --
+package main
+
+import "example.com/app/volumes"
+
+func main() { println(volumes.Prepare()) }
+-- fakes/fakes.go --
+package fakes
+
+import "example.com/app/volumes"
+
+// Volume is a fake a test drives.
+type Volume struct {
+	Initialized bool
+}
+
+// NewVolume is the fake a test drives.
+func NewVolume() *Volume { return &Volume{} }
+
+func init() { volumes.Register(&Volume{}) }
+
+// Initialize marks the volume initialized.
+func (v *Volume) Initialize() { v.Initialized = true }
+-- fakes/fakes_test.go --
+package fakes
+
+import "testing"
+
+func TestVolume(t *testing.T) {
+	v := NewVolume()
+	v.Initialize()
+	if !v.Initialized {
+		t.Error("not initialized")
+	}
+}

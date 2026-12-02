@@ -1,0 +1,47 @@
+A command and an internal package only its own test uses under linux, which a test
+of another package, compiled under windows alone, uses as well.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- main.go --
+package main
+
+import "example.com/app/internal/live"
+
+func main() { println(live.Get()) }
+-- internal/live/live.go --
+package live
+
+// Get is what the command calls.
+func Get() int { return 1 }
+-- internal/live/live_windows_test.go --
+package live
+
+import (
+	"testing"
+
+	"example.com/app/internal/githubrest"
+)
+
+func TestGet(t *testing.T) {
+	if Get() != githubrest.Fetch() {
+		t.Error("Get")
+	}
+}
+-- internal/githubrest/fetch.go --
+package githubrest
+
+// Fetch is called by tests alone.
+func Fetch() int { return 1 }
+-- internal/githubrest/fetch_test.go --
+package githubrest
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	if Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}

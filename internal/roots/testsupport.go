@@ -4,6 +4,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +25,8 @@ const testPackageSuffix = "_test"
 
 // The users a package's import or reference is written in, beside the packages of
 // the target: a test file, and a consumer's file that is not a test file. Neither
-// names a package.
+// names a package. A test file is one user whoever owns it, so whether a test file
+// of another package uses a package is recorded beside the users ([usersOf]).
 var (
 	testUser    = load.PackageID{}
 	outsideUser = load.PackageID{Path: " consumer"}
@@ -32,11 +34,18 @@ var (
 
 // TestClasses is a classification of the target's packages only tests reach:
 // Support carries test evidence and is test code, Reached does not and stays
-// production code. Loaded is every package the classification read.
+// production code. OwnTests is every member of Reached of an application whose
+// only users are its own test files, the test files the loader lists in its test
+// variant or its external test package in its directory, under a load that read
+// every module and command that may import it ([confidence.21]); it stays in
+// Reached. Loaded is every package the classification read.
 type TestClasses struct {
-	Support map[load.PackageID]bool
-	Reached map[load.PackageID]bool
-	Loaded  map[load.PackageID]bool
+	Support  map[load.PackageID]bool
+	Reached  map[load.PackageID]bool
+	OwnTests map[load.PackageID]bool
+	Loaded   map[load.PackageID]bool
+
+	vetoed bool // whether the configuration's coverage or target withholds OwnTests
 }
 
 // MatrixTests is the matrix's classification of per, one per configuration, which
@@ -44,7 +53,9 @@ type TestClasses struct {
 // where every configuration that loads it classified it so, and in Reached where
 // every such configuration classified it either way and not every one Support: a
 // production import under one configuration makes the package production code,
-// whatever a configuration that compiles none of its importers says.
+// whatever a configuration that compiles none of its importers says. A package is
+// in OwnTests where it is in Reached and every configuration that loads it
+// classified it so, and no configuration withheld OwnTests.
 func MatrixTests(per []TestClasses) TestClasses {
 	matrix := TestClasses{Loaded: make(map[load.PackageID]bool)}
 	for _, one := range per {
@@ -63,6 +74,9 @@ func MatrixTests(per []TestClasses) TestClasses {
 	matrix.Support = everywhere(func(one TestClasses, key load.PackageID) bool { return one.Support[key] })
 	matrix.Reached = everywhere(func(one TestClasses, key load.PackageID) bool { return one.Support[key] || one.Reached[key] })
 	maps.DeleteFunc(matrix.Reached, func(key load.PackageID, _ bool) bool { return matrix.Support[key] })
+	matrix.OwnTests = everywhere(func(one TestClasses, key load.PackageID) bool { return one.OwnTests[key] })
+	vetoed := slices.ContainsFunc(per, func(one TestClasses) bool { return one.vetoed })
+	maps.DeleteFunc(matrix.OwnTests, func(key load.PackageID, _ bool) bool { return vetoed || !matrix.Reached[key] })
 	return matrix
 }
 
@@ -71,7 +85,8 @@ func MatrixTests(per []TestClasses) TestClasses {
 // files and members import or reference by resolved name, so an interface call
 // references no implementation. Init functions, blank declarations and tests are no
 // root; a library's package qualifies only under an internal tree. Reached is the
-// same largest set with no evidence needed, less Support.
+// same largest set with no evidence needed, less Support, and OwnTests the members
+// of Reached whose one user is test code of their own ([ownTests]).
 func ClassifyTestSupport(r *load.Result, symbols []inventory.Symbol, roots []Root, library bool) TestClasses {
 	reached := make(map[load.PackageID]bool)
 	evidenced := make(map[load.PackageID]bool)
@@ -88,10 +103,75 @@ func ClassifyTestSupport(r *load.Result, symbols []inventory.Symbol, roots []Roo
 	}
 	candidates := maps.Clone(reached)
 	maps.DeleteFunc(candidates, func(key load.PackageID, _ bool) bool { return !evidenced[key] })
-	users := usersOf(r, reached)
+	users, foreign := usersOf(r, reached)
 	classes := TestClasses{Support: largestSupport(candidates, users), Reached: largestSupport(reached, users), Loaded: loaded}
 	maps.DeleteFunc(classes.Reached, func(key load.PackageID, _ bool) bool { return classes.Support[key] })
+	classes.vetoed = library || incomplete(r)
+	if !classes.vetoed {
+		classes.OwnTests = ownTests(r, classes.Reached, users, foreign)
+	}
 	return classes
+}
+
+// ownTests is every member of reached whose one user is test code and whose every
+// test file user is one of its own test files, unless a module of the load other
+// than its own may import it through the internal tree it is under.
+func ownTests(r *load.Result, reached map[load.PackageID]bool, users map[load.PackageID]map[load.PackageID]bool, foreign map[load.PackageID]bool) map[load.PackageID]bool {
+	own := make(map[load.PackageID]bool)
+	modules := modulesOf(r)
+	for key := range reached {
+		if len(users[key]) == 1 && users[key][testUser] && !foreign[key] && !importableElsewhere(key.Path, modules) {
+			own[key] = true
+		}
+	}
+	return own
+}
+
+// incomplete reports whether code one configuration does not read may import its
+// packages: a module, nested module or reader that did not load, a command left
+// unread, a hidden or unreadable source, a compiled package no stage reads, or a
+// unit a dropped module or an unread path may build against.
+func incomplete(r *load.Result) bool {
+	return len(r.Dropped) > 0 || len(r.Unlisted) > 0 || len(r.Hidden) > 0 || len(r.Obscured) > 0 || len(r.LeftOut) > 0 ||
+		slices.ContainsFunc(r.Units, func(unit load.Unit) bool { return unit.UnanalysedConsumer })
+}
+
+// modulesOf is the module path of every unit, nested module and consumer the
+// configuration loaded.
+func modulesOf(r *load.Result) []string {
+	modules := make([]string, 0, len(r.Units)+len(r.Nested)+len(r.Consumers))
+	for i := range r.Units {
+		modules = append(modules, r.Units[i].Path)
+	}
+	for _, consumer := range slices.Concat(r.Nested, r.Consumers) {
+		modules = append(modules, consumer.ID)
+	}
+	return modules
+}
+
+// importableElsewhere reports whether a module of modules other than the one
+// declaring the package at pkgPath sits under the parent of the package's
+// internal tree, so its code may import the package.
+func importableElsewhere(pkgPath string, modules []string) bool {
+	elements := strings.Split(pkgPath, "/")
+	at := slices.Index(elements, internalElement)
+	if at < 0 {
+		return false
+	}
+	parent := strings.Join(elements[:at], "/")
+	declaring := ""
+	for _, module := range modules {
+		if _, below := scope.UnderName(module, pkgPath); below && len(module) > len(declaring) {
+			declaring = module
+		}
+	}
+	return slices.ContainsFunc(modules, func(module string) bool {
+		if module == "" || module == declaring {
+			return false
+		}
+		_, below := scope.UnderName(parent, module)
+		return below || module == parent
+	})
 }
 
 // supportCandidate reports whether one package of the main module could be test
@@ -150,37 +230,75 @@ func rootedPackages(symbols []inventory.Symbol, roots []Root) map[load.PackageID
 // usersOf is, per candidate, every user that imports it or references one of its
 // declarations from outside it: the package key of a target file that is not a
 // test file, testUser for test code of the target or of a consumer, and
-// outsideUser for any other file of a consumer.
-func usersOf(r *load.Result, candidates map[load.PackageID]bool) map[load.PackageID]map[load.PackageID]bool {
+// outsideUser for any other file of a consumer. foreign holds every candidate a
+// test file uses that is none of its own test files, recorded before the file
+// becomes testUser.
+func usersOf(r *load.Result, candidates map[load.PackageID]bool) (users map[load.PackageID]map[load.PackageID]bool, foreign map[load.PackageID]bool) {
 	keys := r.TypesIDs()
-	users := make(map[load.PackageID]map[load.PackageID]bool, len(candidates))
-	add := func(to, from load.PackageID) {
-		if !candidates[to] || to == from {
+	users = make(map[load.PackageID]map[load.PackageID]bool, len(candidates))
+	foreign = make(map[load.PackageID]bool)
+	add := func(to load.PackageID, from fileUser) {
+		if !candidates[to] || to == from.user {
 			return
 		}
 		if users[to] == nil {
 			users[to] = make(map[load.PackageID]bool)
 		}
-		users[to][from] = true
+		users[to][from.user] = true
+		if from.user == testUser && from.owner != to {
+			foreign[to] = true
+		}
 	}
+	tested := testedPackagesOf(r)
 	for _, p := range r.Packages {
 		if p.Module != nil && p.Module.Main {
-			addUses(r.Fset, p, keys, load.TargetBuild, r.ID(p), add)
+			addUses(r.Fset, p, keys, load.TargetBuild, r.ID(p), tested.of(p), add)
 		}
 	}
 	for _, consumer := range r.Referencing() {
 		for _, p := range consumer.Packages {
-			addUses(r.Fset, p, keys, consumer.Build, outsideUser, add)
+			addUses(r.Fset, p, keys, consumer.Build, outsideUser, load.PackageID{}, add)
 		}
 	}
-	return users
+	return users, foreign
+}
+
+// testedPackages is the key of every package of the main module the load holds by
+// its import path, a test variant aside, and the zero key where two directories
+// declare one path.
+type testedPackages map[string]load.PackageID
+
+// testedPackagesOf reads the tested packages of r.
+func testedPackagesOf(r *load.Result) testedPackages {
+	tested := make(testedPackages)
+	for _, p := range r.Packages {
+		if p.ForTest != "" || p.Module == nil || !p.Module.Main {
+			continue
+		}
+		key := r.ID(p)
+		if held, seen := tested[p.PkgPath]; seen && held != key {
+			key = load.PackageID{}
+		}
+		tested[p.PkgPath] = key
+	}
+	return tested
+}
+
+// of is the package whose own test files are the test files of p: the package p
+// is the test variant of, or whose external test package p is, and the zero key
+// for any other package.
+func (t testedPackages) of(p *packages.Package) load.PackageID {
+	if p.ForTest == "" || (p.PkgPath != p.ForTest && p.PkgPath != p.ForTest+testPackageSuffix) {
+		return load.PackageID{}
+	}
+	return t[p.ForTest]
 }
 
 // addUses records every import and every resolved name of one package of build
 // against the user its file is: testUser for test code and production for any
-// other.
-func addUses(fset *token.FileSet, p *packages.Package, keys map[*types.Package]load.PackageID, build load.Build, production load.PackageID, add func(to, from load.PackageID)) {
-	files := fileUsers{fset: fset, build: build, production: production, of: make(map[*token.File]load.PackageID)}
+// other. A test file in tested's directory is one of tested's own test files.
+func addUses(fset *token.FileSet, p *packages.Package, keys map[*types.Package]load.PackageID, build load.Build, production, tested load.PackageID, add func(to load.PackageID, from fileUser)) {
+	files := fileUsers{fset: fset, build: build, production: production, tested: tested, of: make(map[*token.File]fileUser)}
 	for _, f := range p.Syntax {
 		user := files.at(f.FileStart)
 		for _, spec := range f.Imports {
@@ -207,27 +325,37 @@ func importKey(p *packages.Package, keys map[*types.Package]load.PackageID, impo
 	return load.PackageID{Path: imported}
 }
 
+// fileUser is the user one file is, and the package it is an own test file of,
+// the zero key where it is none.
+type fileUser struct {
+	user, owner load.PackageID
+}
+
 // fileUsers is the user each file of one package is, computed once per file.
 type fileUsers struct {
 	fset       *token.FileSet
-	of         map[*token.File]load.PackageID
+	of         map[*token.File]fileUser
 	production load.PackageID
+	tested     load.PackageID
 	build      load.Build
 }
 
 // at is the user of the file holding one position.
-func (u *fileUsers) at(pos token.Pos) load.PackageID {
+func (u *fileUsers) at(pos token.Pos) fileUser {
 	file := u.fset.File(pos)
 	if user, held := u.of[file]; held {
 		return user
 	}
-	user := u.production
+	user := fileUser{user: u.production}
 	testFile := false
 	if file != nil {
 		_, testFile = inventory.IsTestFile(file.Name())
 	}
 	if u.build.TestCode(testFile) {
-		user = testUser
+		user.user = testUser
+		if testFile && u.build == load.TargetBuild && u.tested != (load.PackageID{}) && scope.Same(filepath.Dir(file.Name()), u.tested.Dir) {
+			user.owner = u.tested
+		}
 	}
 	u.of[file] = user
 	return user

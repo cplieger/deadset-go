@@ -1,0 +1,36 @@
+A command whose production file calls an internal package under linux alone, and
+the package's own test, which every configuration compiles.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- main.go --
+package main
+
+func main() { println(watch()) }
+-- watch_linux.go --
+package main
+
+import "example.com/app/internal/githubrest"
+
+func watch() int { return githubrest.Fetch() }
+-- watch_windows.go --
+package main
+
+func watch() int { return 0 }
+-- internal/githubrest/fetch.go --
+package githubrest
+
+// Fetch is called from production under linux.
+func Fetch() int { return 1 }
+-- internal/githubrest/fetch_test.go --
+package githubrest
+
+import "testing"
+
+func TestFetch(t *testing.T) {
+	if Fetch() != 1 {
+		t.Error("Fetch")
+	}
+}
