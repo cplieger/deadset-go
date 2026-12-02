@@ -1,0 +1,28 @@
+An application whose package wire declares a generic type whose method returns a
+struct with no name embedding the same generic at a slice of its own type
+parameter. The type checker reports the instantiation cycle and keeps the type,
+so every instance of the method's result promotes the method again at a deeper
+type argument.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- internal/wire/wire.go --
+// Package wire declares a generic type whose method grows its receiver.
+package wire
+
+// E is the generic type the configuration roots.
+type E[A any] struct{ n int }
+
+// M returns a struct embedding E at a slice of A.
+func (e E[A]) M() struct{ E[[]A] } { return struct{ E[[]A] }{} }
+
+// Use calls M.
+func Use() { _ = E[int]{}.M() }
+-- main.go --
+package main
+
+import "example.com/app/internal/wire"
+
+func main() { wire.Use() }

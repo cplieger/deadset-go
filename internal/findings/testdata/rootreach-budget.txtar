@@ -1,0 +1,28 @@
+An application whose package wire declares a rooted type and a type only its own
+file names, so a walk that stops on its budget leaves both unreported.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- internal/wire/wire.go --
+// Package wire declares a rooted document and a local helper.
+package wire
+
+// Doc is the type the configuration roots.
+type Doc struct{ Body Body }
+
+// Body is the type of Doc.Body.
+type Body struct{ N int }
+
+// Local is named only in this file.
+type Local struct{ N int }
+
+// Use names every declaration of the package.
+func Use() int { return Doc{}.Body.N + Local{}.N }
+-- main.go --
+package main
+
+import "example.com/app/internal/wire"
+
+func main() { _ = wire.Use() }

@@ -88,6 +88,10 @@ type pass struct {
 	// withdrawnMarks marks the pass over the sweep with every mark withdrawn
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
+
+	// rootWalkStopped is set where a walk from the configured roots passed
+	// rootWalkBudget ([pass.readRootReach]).
+	rootWalkStopped bool
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read

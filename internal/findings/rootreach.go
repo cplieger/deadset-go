@@ -10,7 +10,8 @@ import (
 // values of a configured root reach in one configuration ([rootWalk]). A configured
 // root names a declaration code outside the analysis uses, so whatever that code can
 // hold, select or call through it reaches outside the module as well, the type
-// declaring a rooted member included.
+// declaring a rooted member included. A walk that passes rootWalkBudget stops and
+// sets in.rootWalkStopped, and then no exported declaration is narrowed.
 func (in *pass) readRootReach(one *Configured) {
 	if in.Merged == nil || one.Facts == nil || one.Resolve == nil {
 		return
@@ -31,6 +32,9 @@ func (in *pass) readRootReach(one *Configured) {
 			w.declaration(scope.Lookup(name), rooted)
 		}
 	}
+	if w.stopped {
+		in.rootWalkStopped = true
+	}
 }
 
 // rootWalk is one configuration's walk of the type graph from its configured roots.
@@ -45,7 +49,14 @@ type rootWalk struct {
 	one     *Configured
 	reached map[inventory.SymbolID]bool
 	seen    map[types.Type]bool
+	stopped bool // the walk passed rootWalkBudget
 }
+
+// rootWalkBudget is how many distinct types one configuration's walk from its
+// configured roots visits before it stops: more than ten times the 4,075 the
+// largest configured target measured needs. A walk that stops narrows nothing
+// ([pass.readRootReach]).
+var rootWalkBudget = 50_000
 
 // declaration walks from one package-level declaration where a configured root names
 // it, and from each of its members a root names. Code that selects a rooted member
@@ -122,7 +133,11 @@ func (w *rootWalk) keep(object types.Object) bool {
 // declaration names, so a method that instantiates its own receiver anew never makes
 // the walk endless.
 func (w *rootWalk) walk(t types.Type) {
-	if t == nil || w.seen[t] {
+	if t == nil || w.seen[t] || w.stopped {
+		return
+	}
+	if len(w.seen) >= rootWalkBudget {
+		w.stopped = true
 		return
 	}
 	w.seen[t] = true
@@ -141,16 +156,6 @@ func (w *rootWalk) walk(t types.Type) {
 		w.methods(t)
 	case *types.Signature:
 		w.signature(t)
-	case *types.Union:
-		for term := range t.Terms() {
-			w.walk(term.Type())
-		}
-	case *types.TypeParam:
-		w.walk(t.Constraint())
-	case *types.Tuple:
-		for v := range t.Variables() {
-			w.walk(v.Type())
-		}
 	default:
 		w.composite(t)
 	}
@@ -197,15 +202,23 @@ func (w *rootWalk) named(t *types.Named) {
 }
 
 // methods reaches every method of the method sets of t and of a pointer to t, and
-// what each one's signature, as selected on t, names.
+// what each one's declared signature names, its receiver left out. The declared
+// signature names what the instantiated one does with type parameters in place of
+// type arguments, and the walk reaches every type argument from the instance that
+// holds it, so it loses nothing; an instantiated signature can name a new instance
+// on every step, which would never end.
 func (w *rootWalk) methods(t types.Type) {
 	for _, of := range []types.Type{t, types.NewPointer(t)} {
 		for selection := range types.NewMethodSet(of).Methods() {
-			if !selection.Obj().Exported() {
+			method, isFunc := selection.Obj().(*types.Func)
+			if !isFunc || !method.Exported() {
 				continue
 			}
-			w.keep(selection.Obj())
-			w.walk(selection.Type())
+			w.keep(method)
+			declared := method.Origin().Signature()
+			w.params(declared.TypeParams())
+			w.walk(declared.Params())
+			w.walk(declared.Results())
 		}
 	}
 }
@@ -220,8 +233,21 @@ func (w *rootWalk) signature(t *types.Signature) {
 	w.walk(t.Results())
 }
 
+// composite reaches the parts of a type with no declaration of its own: a
+// constraint's terms, a type parameter's constraint, a tuple's types, and a
+// composite's element and key types.
 func (w *rootWalk) composite(t types.Type) {
 	switch t := t.(type) {
+	case *types.Union:
+		for term := range t.Terms() {
+			w.walk(term.Type())
+		}
+	case *types.TypeParam:
+		w.walk(t.Constraint())
+	case *types.Tuple:
+		for v := range t.Variables() {
+			w.walk(v.Type())
+		}
 	case *types.Pointer:
 		w.walk(t.Elem())
 	case *types.Slice:

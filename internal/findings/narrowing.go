@@ -88,14 +88,30 @@ func newNarrowing(in *pass) *narrowing {
 			n.reach[root.ID] = scopeOutside
 		}
 	}
-	for id := range in.rootReached {
-		n.reach[id] = scopeOutside
-	}
+	n.widenRootReached()
 	n.exposed = exposureOf(in.carriers, n.reach)
 	for id := range in.satisfying {
 		n.unnarrowable[id] = true
 	}
 	return n
+}
+
+// widenRootReached widens to outside the module every declaration the configured
+// roots' values reach ([pass.readRootReach]). A walk that stopped on its budget left
+// that reach unknown, so then every exported declaration is widened and none is
+// narrowed.
+func (n *narrowing) widenRootReached() {
+	for id := range n.in.rootReached {
+		n.reach[id] = scopeOutside
+	}
+	if !n.in.rootWalkStopped {
+		return
+	}
+	for i := range n.in.Merged.Symbols {
+		if symbol := &n.in.Merged.Symbols[i]; symbol.Exported {
+			n.reach[symbol.ID] = scopeOutside
+		}
+	}
 }
 
 // driverNamed reports whether a root of kind is one a driver finds by its exported
