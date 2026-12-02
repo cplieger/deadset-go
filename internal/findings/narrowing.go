@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"cmp"
 	"go/types"
 	"slices"
 
@@ -97,21 +98,25 @@ func newNarrowing(in *pass) *narrowing {
 }
 
 // widenRootReached widens to outside the module every declaration the configured
-// roots' values reach ([pass.readRootReach]). A walk that stopped on its budget left
-// that reach unknown, so then every exported declaration is widened and none is
-// narrowed.
+// roots' values reach ([pass.readRootReach]). Where a walk stopped on its budget, the
+// narrowing findings about a declaration its configuration declares are withheld
+// ([pass.unfinished]).
 func (n *narrowing) widenRootReached() {
 	for id := range n.in.rootReached {
 		n.reach[id] = scopeOutside
 	}
-	if !n.in.rootWalkStopped {
-		return
+}
+
+// unfinished reports whether a finding of a narrowing kind is about a declaration a
+// configuration declares whose walk from the configured roots stopped on its budget:
+// what that walk would have reached is unknown, so the finding is withheld, as a hold
+// withholds one, and a record naming it is dormant ([pass.decide]).
+func (in *pass) unfinished(found *Finding) bool {
+	if in.rootWalkStopped == 0 || (found.Code != vocab.UnnecessaryExport && found.Code != vocab.UnnecessaryExposure) {
+		return false
 	}
-	for i := range n.in.Merged.Symbols {
-		if symbol := &n.in.Merged.Symbols[i]; symbol.Exported {
-			n.reach[symbol.ID] = scopeOutside
-		}
-	}
+	symbol := in.symbols[cmp.Or(found.id, found.decl)]
+	return symbol != nil && symbol.Configs&in.rootWalkStopped != 0
 }
 
 // driverNamed reports whether a root of kind is one a driver finds by its exported
@@ -395,6 +400,15 @@ func (k *carrierKeys) typeName(object *types.TypeName) {
 // fields keys owner to each exported field of st, and of each struct with no name
 // such a field holds, and each type a field names to that field.
 func (k *carrierKeys) fields(owner *types.TypeName, st *types.Struct) {
+	k.fieldsOnce(owner, st, make(map[*types.Struct]bool))
+}
+
+// fieldsOnce is [carrierKeys.fields] over each struct with no name once per owner.
+func (k *carrierKeys) fieldsOnce(owner *types.TypeName, st *types.Struct, seen map[*types.Struct]bool) {
+	if seen[st] {
+		return
+	}
+	seen[st] = true
 	for field := range st.Fields() {
 		if !field.Exported() {
 			continue
@@ -402,7 +416,7 @@ func (k *carrierKeys) fields(owner *types.TypeName, st *types.Struct) {
 		k.add(owner, field, false)
 		k.names(field, false, field.Type())
 		if inner, unnamed := types.Unalias(field.Type()).(*types.Struct); unnamed {
-			k.fields(owner, inner)
+			k.fieldsOnce(owner, inner, seen)
 		}
 	}
 }
@@ -432,15 +446,18 @@ func exposureOf(carriers map[inventory.SymbolID][]carrier, reach map[inventory.S
 // typeNamesIn adds to held every type of the package at path that t spells, through
 // any composite type, a signature's parameters and results, a type argument and the
 // exported members of a struct or an interface with no name: an unexported member is
-// out of reach of code outside the package.
+// out of reach of code outside the package. It walks each type once, so a type that
+// two parts of t name costs one walk.
 func typeNamesIn(held map[*types.TypeName]bool, path string, t types.Type) {
-	(&typeNameWalk{held: held, path: path}).walk(t)
+	(&typeNameWalk{held: held, path: path, seen: make(map[types.Type]bool)}).walk(t)
 }
 
 // typeNameWalk is one [typeNamesIn] walk.
 type typeNameWalk struct {
-	held map[*types.TypeName]bool
-	path string
+	held   map[*types.TypeName]bool
+	seen   map[types.Type]bool
+	path   string
+	visits int // every type walk descended into, for a test
 }
 
 func (w *typeNameWalk) keep(name *types.TypeName) {
@@ -450,6 +467,11 @@ func (w *typeNameWalk) keep(name *types.TypeName) {
 }
 
 func (w *typeNameWalk) walk(t types.Type) {
+	if w.seen[t] {
+		return
+	}
+	w.seen[t] = true
+	w.visits++
 	switch t := t.(type) {
 	case *types.Alias:
 		w.keep(t.Obj())

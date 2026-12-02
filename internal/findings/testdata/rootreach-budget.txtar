@@ -1,28 +1,59 @@
-An application whose package wire declares a rooted type and a type only its own
-file names, so a walk that stops on its budget leaves both unreported.
+A library whose consumer set is complete, built for linux and windows. The
+configuration roots Rooted, which only a linux file declares, so only the linux
+configuration walks from a root. Local is named only in its own file and Shared
+only by package svc; both are declared in every configuration. WinLocal is named
+only in its own file, which only windows builds. An ignore entry records Local's
+narrowing finding.
 
 -- go.mod --
-module example.com/app
+module example.com/budget
 
 go 1.27
--- internal/wire/wire.go --
-// Package wire declares a rooted document and a local helper.
-package wire
-
-// Doc is the type the configuration roots.
-type Doc struct{ Body Body }
-
-// Body is the type of Doc.Body.
-type Body struct{ N int }
+-- api/api.go --
+// Package api declares the documents.
+package api
 
 // Local is named only in this file.
 type Local struct{ N int }
 
-// Use names every declaration of the package.
-func Use() int { return Doc{}.Body.N + Local{}.N }
--- main.go --
-package main
+// Shared is named only by package svc.
+type Shared struct{ N int }
 
-import "example.com/app/internal/wire"
+// Use names Local.
+func Use() int { return Local{}.N }
+-- api/root_linux.go --
+package api
 
-func main() { _ = wire.Use() }
+// Rooted is the type the configuration roots.
+type Rooted struct{ Body Body }
+
+// Body is the type of Rooted.Body.
+type Body struct{ N int }
+-- api/win_windows.go --
+package api
+
+// WinLocal is named only in this file.
+type WinLocal struct{ N int }
+
+// UseWin names WinLocal.
+func UseWin() int { return WinLocal{}.N }
+-- svc/svc.go --
+// Package svc names Shared.
+package svc
+
+import "example.com/budget/api"
+
+// Count names Shared.
+func Count() int { return api.Shared{}.N }
+-- deadset-ignore.json --
+{
+  "description": "One entry recording Local's narrowing finding.",
+  "ignore": [
+    {
+      "code": "DS1501",
+      "symbol": "go://example.com/budget/api#Local",
+      "path": "api/api.go",
+      "reason": "recorded"
+    }
+  ]
+}

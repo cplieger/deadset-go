@@ -146,6 +146,7 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 		if err != nil {
 			return failed(ctx, stderr, fmt.Errorf("write the baseline: %w", err))
 		}
+		recorded = keptRows(asked.baselineWrite, recorded, found.Result.Held)
 	}
 
 	var facts *specfacts.Document
@@ -325,6 +326,31 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 		return nil
 	}
 	return writeBaseline(ctx, a.baselineWrite, recorded, p)
+}
+
+// keptRows is recorded with every row of this analyzer's scheme the baseline at
+// path holds that records a finding an unfinished walk of the configured roots
+// withholds (held): the run cannot tell whether the finding is still there, so the
+// row stays. A document it cannot read keeps nothing, and [writeBaseline] refuses it.
+func keptRows(path string, recorded, held []core.Recorded) []core.Recorded {
+	if len(held) == 0 {
+		return recorded
+	}
+	rows, err := suppress.BaselineRows(path)
+	if err != nil {
+		return recorded
+	}
+	for i := range rows {
+		row := &rows[i]
+		if row.Path == nil || !strings.HasPrefix(row.Symbol, suppress.OwnScheme) {
+			continue
+		}
+		kept := core.Recorded{Code: row.Code, Symbol: row.Symbol, Path: *row.Path}
+		if slices.Contains(held, kept) && !slices.Contains(recorded, kept) {
+			recorded = append(recorded, kept)
+		}
+	}
+	return recorded
 }
 
 // writeBaseline writes the baseline document at path: the rows this write recorded

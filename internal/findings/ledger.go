@@ -13,8 +13,9 @@ import (
 // decide is the suppression ledger over the findings the run would produce were no
 // record there (suppression.md "Staleness"): a finding carrying a liveness relation
 // is read from the pass over the sweep with every mark withdrawn, any other from
-// this pass before any record withholds it. A finding a type error skips is read
-// only as withheld, so a record naming it alone is dormant. It returns the ledger and
+// this pass before any record withholds it. A finding a type error skips, or one an
+// unfinished walk of the configured roots withholds, is read only as withheld, so a
+// record naming it alone is dormant. It returns the ledger and
 // the findings it decided against.
 func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter) (*core.Ledger, []core.Finding, error) {
 	if len(in.Marks) == 0 {
@@ -42,10 +43,7 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 			}
 			read := p.ledgerFinding(one)
 			read.Confidence = one.Confidence
-			read.Withheld = core.WithheldByTypeError
-			if !skip {
-				read.Withheld = p.dialed.withholding(one, least)
-			}
+			read.Withheld = p.withholding(one, skip, least)
 			findings = append(findings, *read)
 		}
 	}
@@ -59,6 +57,19 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 			return code.Live() && in.Config.EffectiveSeverity(code) == vocab.Allow
 		},
 	}), findings, nil
+}
+
+// withholding is what keeps one finding out of the report as the ledger reads it: the
+// hold that skipped it, else the dials.
+func (in *pass) withholding(one *Finding, skipped bool, least vocab.Class) core.Withholding {
+	switch {
+	case !skipped:
+		return in.dialed.withholding(one, least)
+	case one.unfinished:
+		return core.WithheldByUnfinishedWalk
+	default:
+		return core.WithheldByTypeError
+	}
 }
 
 // withdrawn is the pass over the sweep with every mark withdrawn, sharing every fact

@@ -1,0 +1,31 @@
+An application whose package wire declares Outer, which the configuration roots
+and which embeds Inner, whose method Probe returns Result.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- internal/wire/wire.go --
+// Package wire declares a rooted type embedding another.
+package wire
+
+// Outer is the type the configuration roots.
+type Outer struct{ Inner }
+
+// Inner is embedded in Outer.
+type Inner struct{ n int }
+
+// Probe is promoted to Outer.
+func (i Inner) Probe() Result { return Result{N: i.n} }
+
+// Result is the result of Probe.
+type Result struct{ N int }
+
+// Use calls Probe.
+func Use() int { return Outer{}.Probe().N }
+-- main.go --
+package main
+
+import "example.com/app/internal/wire"
+
+func main() { _ = wire.Use() }

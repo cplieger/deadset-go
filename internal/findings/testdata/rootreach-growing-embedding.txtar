@@ -1,0 +1,26 @@
+An application whose package wire declares a generic type that embeds a pointer
+to itself at a slice of its own type parameter. The type checker reports the
+instantiation cycle and keeps the type, so every instance embeds a deeper one.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- internal/wire/wire.go --
+// Package wire declares a generic type whose embedding grows.
+package wire
+
+// R is the generic type the configuration roots.
+type R[A any] struct {
+	*R[[]A]
+	N int
+}
+
+// Use names an instance.
+func Use() int { return R[int]{}.N }
+-- main.go --
+package main
+
+import "example.com/app/internal/wire"
+
+func main() { _ = wire.Use() }

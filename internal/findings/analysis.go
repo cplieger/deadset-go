@@ -89,9 +89,9 @@ type pass struct {
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
 
-	// rootWalkStopped is set where a walk from the configured roots passed
-	// rootWalkBudget ([pass.readRootReach]).
-	rootWalkStopped bool
+	// rootWalkStopped is every configuration whose walk from the configured roots
+	// passed rootWalkBudget ([pass.readRootReach]).
+	rootWalkStopped inventory.ConfigSet
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read
@@ -199,7 +199,7 @@ func newPass(in *Input) (*pass, error) {
 // satisfaction assertions, methods an outside interface fixes, platform twins, and
 // each type's carriers and implementors and what the configured roots reach for the
 // narrowing kinds.
-func (in *pass) readDeclarations(_ int, one *Configured) error {
+func (in *pass) readDeclarations(config int, one *Configured) error {
 	files := sourcesOf(one)
 	for _, typed := range files {
 		markDeprecated(typed.file, typed.one.Resolve, in.deprecated)
@@ -210,7 +210,7 @@ func (in *pass) readDeclarations(_ int, one *Configured) error {
 	readFixed(one, in.fixed)
 	in.twins.read(one, files)
 	readCarriers(one, in.carriers)
-	in.readRootReach(one)
+	in.readRootReach(config, one)
 	in.readSatisfying(one)
 	return nil
 }
