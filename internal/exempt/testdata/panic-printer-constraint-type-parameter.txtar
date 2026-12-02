@@ -1,0 +1,32 @@
+One package that panics with a value of a type parameter whose constraint names
+a second type parameter, beside a String method that returns a number.
+
+-- go.mod --
+module example.com/boundparam
+
+go 1.27.1
+-- boundparam.go --
+package boundparam
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// codes is a list of statuses the command can panic with.
+type codes []int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c codes) String() string { return "codes " + strconv.Itoa(len(c)) }
+
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
+
+// String is called only by a test.
+func (q quiet) String() int { return int(q) }
+
+func fail[E any, S ~[]E](s S) { panic(s) }
+
+func Run() { fail[int](codes{1}) }
+
+func Other() { fmt.Println(int(quiet(1))) }

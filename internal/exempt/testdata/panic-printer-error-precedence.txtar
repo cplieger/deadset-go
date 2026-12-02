@@ -1,6 +1,5 @@
 One package that panics with a value of an interface embedding error and
-declaring a second method, beside two types with both Error and String methods,
-only the first of which has that second method.
+declaring a second method, beside two types with both Error and String methods.
 
 -- go.mod --
 module example.com/precedence
@@ -34,7 +33,7 @@ func (f first) tag() int { return int(f) }
 // second has no tag method.
 type second int
 
-// Error is called only by a test.
+// Error is called only by a test, and kept as one the printer may call.
 func (s second) Error() string { return "second " + strconv.Itoa(int(s)) }
 
 // String is called only by a test.

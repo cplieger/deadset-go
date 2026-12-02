@@ -1,9 +1,11 @@
 One package that stores a value into an existing interface-typed variable
-through a short variable declaration that redeclares it, and a second value as
-the key of a map whose key type is that interface through an indexed assignment
-and an increment, beside a type whose value only a short variable declaration
-declares. The conversion set holds the first three, so interface-satisfaction
-retains their Count methods, and not the fourth.
+through a short variable declaration that redeclares it, and values as keys of a
+map whose key type is that interface through an indexed assignment, an
+increment, a store through a type parameter constrained to that map type, and a
+range clause assigning into an index expression in its key and its value
+position, beside a type whose value only a short variable declaration declares.
+The conversion set holds every store, so interface-satisfaction retains their
+Count methods, and not the last type's.
 
 -- go.mod --
 module example.com/redeclared
@@ -27,16 +29,35 @@ type bumped struct{ n int }
 
 func (b bumped) Count() int { return b.n }
 
+type generic struct{ n int }
+
+func (g generic) Count() int { return g.n }
+
+type rangedKey struct{ n int }
+
+func (r rangedKey) Count() int { return r.n }
+
+type rangedValue struct{ n int }
+
+func (r rangedValue) Count() int { return r.n }
+
 type plain struct{ n int }
 
 func (p plain) Count() int { return p.n }
 
-// Store keeps a held value in c, a keyed and a bumped value as keys of m.
+func put[M ~map[Counter]int](m M) { m[generic{n: 5}] = 1 }
+
+// Store keeps a held value in c, and the other values but plain as keys of m.
 func Store(m map[Counter]int) int {
 	var c Counter
 	c, ok := held{n: 1}, len(m) > 0
 	m[keyed{n: 2}] = 1
 	m[bumped{n: 3}]++
+	put(m)
+	for m[rangedKey{n: 6}] = range 1 {
+	}
+	for _, m[rangedValue{n: 7}] = range []int{1} {
+	}
 	p := plain{n: 4}
 	if ok {
 		return c.Count() + p.n

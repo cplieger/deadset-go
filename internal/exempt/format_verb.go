@@ -107,8 +107,9 @@ const anyVerb rune = 0
 // no argument and returning one string is retained; and an operand reaches through a
 // pointer, a slice, an array and a map, stopping at each defined type. The builtin
 // panic is a facility too: it keeps the Error and String methods of the type its
-// argument has, with no walk beneath it, and where that argument is an interface or a
-// type parameter, those of every type that may be its value.
+// argument has, with no walk beneath it but the embedded fields of a promoted one,
+// and where that argument is an interface, a type parameter or a pointer to one,
+// every Error and String method of the program.
 func FormatVerbContractDetector(in *Program) ([]Exemption, error) {
 	sites := newDeclarationSites(in.Result.Fset)
 	f := &formatFlow{kept: newRetention(in, vocab.FormatVerbContract), sites: sites, wrappers: forwardingWrappers(in, sites)}
@@ -126,7 +127,8 @@ type formatFlow struct {
 	wrappers printWrappers
 
 	// unfollowed is every panic site whose argument has an interface or
-	// type-parameter type (whose underlying type is its constraint), which
+	// type-parameter type (whose underlying type is its constraint), or is a
+	// pointer to a type parameter, which
 	// [formatFlow.keepUnfollowedPanics] answers.
 	unfollowed []unfollowedPanic
 }
@@ -200,21 +202,25 @@ func panickedType(t types.Type) *types.Named {
 }
 
 // keepUnfollowedPanics keeps, where a panic argument's dynamic type is not
-// followed, the Error and String methods of every [formatFlow.panicCandidates]
-// type a site admits, at the first such site in production code, else the first.
-// It reads no conversion site, because a value can enter an interface where the
-// conversion set records none.
+// followed, every Error and String method of the program the printer may call
+// ([formatFlow.keepEveryPrinting]), at the first such site in production code, else
+// the first. It matches no type against the argument's interface, so no value
+// that reaches the argument where the analysis does not look can lose its method.
 func (f *formatFlow) keepUnfollowedPanics() {
 	if len(f.unfollowed) == 0 {
 		return
 	}
 	sites := productionFirst(f.unfollowed)
-	for _, c := range f.panicCandidates() {
-		for _, name := range []string{errorMethod, stringMethod} {
-			if j := slices.IndexFunc(sites, func(u unfollowedPanic) bool { return u.asks(name) && u.admits(&c) }); j >= 0 {
-				f.keepUnfollowed(&c, &sites[j].site, name)
-			}
+	var printable *printableTypes
+	for _, name := range []string{errorMethod, stringMethod} {
+		j := slices.IndexFunc(sites, func(u unfollowedPanic) bool { return u.asks(name) })
+		if j < 0 {
+			continue
 		}
+		if printable == nil {
+			printable = f.printableTypes()
+		}
+		f.keepEveryPrinting(printable, &sites[j].site, name)
 	}
 }
 
@@ -235,110 +241,41 @@ func productionFirst(sites []unfollowedPanic) []unfollowedPanic {
 	return sorted
 }
 
-// keepUnfollowed records one named method of one candidate at one site.
-func (f *formatFlow) keepUnfollowed(c *panicCandidate, site *evidence, name string) {
-	const detail = panicDetail + " from an argument whose type is not followed"
-	if named := panickedType(c.t); named != nil {
-		keepPrintingMethods(f.kept, named, site, detail, name)
-		return
-	}
-	keepPromotedPrinting(f.kept, c.t, site, detail, name)
+// printableTypes is every method the target and its loaded consumers declare, and
+// every type they write or instantiate, once, each with the method set of a
+// pointer to it, which holds its value's methods too.
+type printableTypes struct {
+	methods []*types.Func
+	types   []printableType
 }
 
-// panicCandidate is one type a panic value the analysis does not follow may have,
-// with the method sets of the two forms its value may take, the type and a pointer
-// to it.
-type panicCandidate struct {
-	t     types.Type
-	forms [2]candidateForm
-}
-
-// candidateForm is one type a panic value may have and its method set.
-type candidateForm struct {
+// printableType is one type and the method set of a pointer to it.
+type printableType struct {
 	t   types.Type
 	set *types.MethodSet
 }
 
-// candidateSet collects each candidate type once.
-type candidateSet struct {
-	seen typeutil.Map
-	held []panicCandidate
-}
-
-// add holds t, unless it is nil, an interface, a type parameter, held already, or a
-// generic type not instantiated or instantiated with its methods' own receiver type
-// parameters, whose methods are judged at each instantiation instead.
-func (c *candidateSet) add(t types.Type) {
-	if t == nil || types.IsInterface(t) || c.seen.At(t) != nil {
-		return
-	}
-	if _, isParam := t.(*types.TypeParam); isParam {
-		return
-	}
-	if named, isNamed := t.(*types.Named); isNamed && genericForm(named) {
-		return
-	}
-	c.seen.Set(t, true)
-	pointer := types.NewPointer(t)
-	c.held = append(c.held, panicCandidate{t: t, forms: [2]candidateForm{
-		{t: t, set: types.NewMethodSet(t)}, {t: pointer, set: types.NewMethodSet(pointer)},
-	}})
-}
-
-// genericForm reports whether named is a generic type written without type
-// arguments, or with the receiver type parameters of one of its methods, the form a
-// method's receiver spells it in.
-func genericForm(named *types.Named) bool {
-	args := named.TypeArgs()
-	if named.TypeParams().Len() > args.Len() {
-		return true
-	}
-	if args.Len() == 0 {
-		return false
-	}
-	for m := range named.Origin().Methods() {
-		params := m.Signature().RecvTypeParams()
-		if params.Len() != args.Len() {
-			continue
-		}
-		receiver := true
-		for i := range args.Len() {
-			receiver = receiver && args.At(i) == params.At(i)
-		}
-		if receiver {
-			return true
-		}
-	}
-	return false
-}
-
-// addPackage holds every type one package declares, every instantiated type it
-// writes and every type argument it passes.
-func (c *candidateSet) addPackage(info *types.Info) {
-	for _, obj := range info.Defs {
-		if name, isType := obj.(*types.TypeName); isType && !name.IsAlias() {
-			c.add(name.Type())
-		}
-	}
-	for _, inst := range info.Instances {
-		if named, isNamed := inst.Type.(*types.Named); isNamed {
-			c.add(named)
-		}
-		for arg := range inst.TypeArgs.Types() {
-			c.add(arg)
-		}
-	}
-}
-
-// panicCandidates is every type, once, that may be a panic value the analysis does
-// not follow: every type the target and its loaded consumers declare, every
-// instantiated type and type argument they write, and every type the program
-// converts to an interface, a struct type with no name among them.
-func (f *formatFlow) panicCandidates() []panicCandidate {
+// printableTypes collects what [formatFlow.keepEveryPrinting] reads: every method
+// declared on a type that is not an interface, and every type a type expression
+// writes, an alias's right-hand side and a struct type with no name among them,
+// every type declared or instantiated, and every type converted to an interface.
+func (f *formatFlow) printableTypes() *printableTypes {
 	in := f.kept.in
-	var c candidateSet
+	held := &printableTypes{}
+	var seen typeutil.Map
+	add := func(t types.Type) {
+		t = types.Unalias(t)
+		if pointer, isPointer := t.(*types.Pointer); isPointer {
+			t = types.Unalias(pointer.Elem())
+		}
+		if _, isParam := t.(*types.TypeParam); isParam || types.IsInterface(t) || seen.At(t) != nil {
+			return
+		}
+		seen.Set(t, true)
+		held.types = append(held.types, printableType{t: t, set: types.NewMethodSet(types.NewPointer(t))})
+	}
 	for i := range in.programConversions {
-		c.add(in.programConversions[i].From)
+		add(in.programConversions[i].From)
 	}
 	pkgs := slices.Clone(in.Facts.Packages())
 	for _, consumer := range in.Result.Referencing() {
@@ -346,79 +283,55 @@ func (f *formatFlow) panicCandidates() []panicCandidate {
 	}
 	for _, p := range pkgs {
 		if p.TypesInfo != nil {
-			c.addPackage(p.TypesInfo)
+			held.addPackage(p.TypesInfo, add)
 		}
 	}
-	return c.held
+	return held
 }
 
-// admits reports whether a value of the candidate's type, or of a pointer to it,
-// may be the panic argument: that form is in the type set of the argument's
-// interface and its method set has a method of every name the interface declares.
-// Matching by name keeps a superset across consumers' type readings.
-func (p *unfollowedPanic) admits(c *panicCandidate) bool {
-	for i := range c.forms {
-		if form := &c.forms[i]; inTypeSet(p.iface, form.t) && hasEveryName(form.set, p.iface) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasEveryName reports whether a method set has a method of each name an
-// interface declares.
-func hasEveryName(set *types.MethodSet, iface *types.Interface) bool {
-	for m := range iface.Methods() {
-		if set.Lookup(m.Pkg(), m.Name()) == nil && set.Lookup(nil, m.Name()) == nil {
-			return false
-		}
-	}
-	return true
-}
-
-// inTypeSet reports whether t is in every type term a constraint embeds, through
-// embedded interfaces and unions, a term written with a tilde holding every type of
-// its underlying type. An interface that embeds no term holds every type.
-func inTypeSet(iface *types.Interface, t types.Type) bool {
-	for embedded := range iface.EmbeddedTypes() {
-		if !inTerm(embedded, t) {
-			return false
-		}
-	}
-	return true
-}
-
-// inTerm reports whether t is in the type set of one embedded element of a
-// constraint: an interface, a union, whose terms may be interfaces themselves, or a
-// single type.
-func inTerm(embedded, t types.Type) bool {
-	switch u := embedded.Underlying().(type) {
-	case *types.Interface:
-		return inTypeSet(u, t)
-	case *types.Union:
-		for term := range u.Terms() {
-			if sub, isInterface := term.Type().Underlying().(*types.Interface); isInterface {
-				if inTypeSet(sub, t) {
-					return true
-				}
-				continue
+// addPackage collects the methods and types of one package.
+func (p *printableTypes) addPackage(info *types.Info, add func(types.Type)) {
+	for _, obj := range info.Defs {
+		switch obj := obj.(type) {
+		case *types.Func:
+			if recv := obj.Signature().Recv(); recv != nil && !types.IsInterface(recv.Type()) {
+				p.methods = append(p.methods, obj)
 			}
-			if termHolds(term.Tilde(), term.Type(), t) {
-				return true
+		case *types.TypeName:
+			add(obj.Type())
+		}
+	}
+	for _, tv := range info.Types {
+		if tv.IsType() {
+			add(tv.Type)
+		}
+	}
+	for _, inst := range info.Instances {
+		add(inst.Type)
+		for arg := range inst.TypeArgs.Types() {
+			add(arg)
+		}
+	}
+}
+
+// keepEveryPrinting records, at one site, every method of the given name the
+// program declares in the form the printer may call ([keepsAs]), and every one a
+// type it writes has by promotion, with the embedded fields on the promotion path.
+func (f *formatFlow) keepEveryPrinting(printable *printableTypes, site *evidence, name string) {
+	const detail = panicDetail + " from an argument whose type is not followed"
+	for _, m := range printable.methods {
+		if m.Name() == name && keepsAs(m) {
+			f.kept.record(m, site, detail)
+		}
+	}
+	for i := range printable.types {
+		one := &printable.types[i]
+		if sel := one.set.Lookup(nil, name); sel != nil && len(sel.Index()) > 1 {
+			if m, isFunc := sel.Obj().(*types.Func); isFunc && keepsAs(m) {
+				f.kept.promoted(one.t, sel, site, detail)
 			}
 		}
-		return false
-	default:
-		return termHolds(false, embedded, t)
 	}
-}
-
-// termHolds reports whether t is in one type term.
-func termHolds(tilde bool, term, t types.Type) bool {
-	if tilde {
-		return types.Identical(term.Underlying(), t.Underlying())
-	}
-	return types.Identical(term, t)
 }
 
 // asks reports whether the printer may call the named method on the argument: a
@@ -987,9 +900,9 @@ func keepPromotedPrinting(kept *retention, t types.Type, site *evidence, detail 
 }
 
 // keepsAs reports whether the formatting machinery may call m: m has the form
-// [printsAs] names, or m is a String or Error method of a generic type taking
-// nothing and returning a value of a type parameter whose constraint admits string,
-// which has that form at some instantiation.
+// [printsAs] names, or m is a String or Error method taking nothing and returning a
+// value of a type parameter, written through an alias or not, which may have that
+// form at an instantiation. No constraint is read, so the answer fails closed.
 func keepsAs(m *types.Func) bool {
 	if printsAs(m) {
 		return true
@@ -998,12 +911,8 @@ func keepsAs(m *types.Func) bool {
 	if (m.Name() != stringMethod && m.Name() != errorMethod) || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
 		return false
 	}
-	param, isParam := sig.Results().At(0).Type().(*types.TypeParam)
-	if !isParam {
-		return false
-	}
-	constraint, _ := param.Constraint().Underlying().(*types.Interface)
-	return constraint != nil && constraint.NumMethods() == 0 && inTypeSet(constraint, types.Typ[types.String])
+	_, isParam := types.Unalias(sig.Results().At(0).Type()).(*types.TypeParam)
+	return isParam
 }
 
 // printsAs reports whether m has the signature the formatting machinery calls a

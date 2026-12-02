@@ -1,0 +1,48 @@
+One package that panics with a pointer to a type-parameter value instantiated
+with a struct type with no name, which has a tag method from one embedded field
+and a String method only through a pointer to the other, beside a String method
+that returns a number.
+
+-- go.mod --
+module example.com/pointerpromotion
+
+go 1.27.1
+-- pointerpromotion.go --
+package pointerpromotion
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// tagger has a tag.
+type tagger interface{ tag() int }
+
+// mark supplies the tag.
+type mark struct{ n int }
+
+func (m mark) tag() int { return m.n }
+
+// code supplies String on its pointer only.
+type code struct{ n int }
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c *code) String() string { return "code " + strconv.Itoa(c.n) }
+
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
+
+// String is called only by a test.
+func (q quiet) String() int { return int(q) }
+
+func fail[T tagger](v T) {
+	fmt.Println(v.tag())
+	panic(&v)
+}
+
+func Run() { fail(struct {
+			mark
+			code
+		}{mark{n: 1}, code{n: 2}}) }
+
+func Other() { fmt.Println(int(quiet(1))) }

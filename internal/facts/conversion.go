@@ -244,14 +244,51 @@ func (s *conversionScan) destination(tok token.Token, l ast.Expr) types.Type {
 }
 
 // mapKey records the key an index expression stores into a map where it is the
-// left operand of an assignment or an increment, against the map's key type.
+// left operand of an assignment, an increment or a range clause, against the map's
+// key type, and against the key type of every map type a type parameter's
+// constraint permits where the indexed operand has a type parameter's type.
 func (s *conversionScan) mapKey(l ast.Expr) {
 	index, isIndex := ast.Unparen(l).(*ast.IndexExpr)
 	if !isIndex {
 		return
 	}
-	if m, isMap := gotypes.Underlying(s.typeOf(index.X)).(*types.Map); isMap {
-		s.record(m.Key(), index.Index)
+	for _, key := range mapKeys(s.typeOf(index.X)) {
+		s.record(key, index.Index)
+	}
+}
+
+// mapKeys is the key type of a map type, and for a type parameter the key type of
+// each map type among its constraint's terms, once per constraint visited.
+func mapKeys(t types.Type) []types.Type {
+	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
+		var keys []types.Type
+		termMapKeys(param.Constraint(), make(map[types.Type]bool), &keys)
+		return keys
+	}
+	if m, isMap := gotypes.Underlying(t).(*types.Map); isMap {
+		return []types.Type{m.Key()}
+	}
+	return nil
+}
+
+// termMapKeys appends the key types of the map types one constraint element
+// permits: an interface's embedded elements, a union's terms and a single type.
+func termMapKeys(t types.Type, seen map[types.Type]bool, keys *[]types.Type) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Map:
+		*keys = append(*keys, u.Key())
+	case *types.Interface:
+		for embedded := range u.EmbeddedTypes() {
+			termMapKeys(embedded, seen, keys)
+		}
+	case *types.Union:
+		for term := range u.Terms() {
+			termMapKeys(term.Type(), seen, keys)
+		}
 	}
 }
 
@@ -426,12 +463,15 @@ func (s *conversionScan) send(st *ast.SendStmt) {
 }
 
 // rangeStmt records a range clause that assigns into an existing variable of
-// interface type. A clause that declares its variables gives each the type the
+// interface type, and the key it stores into a map where it assigns into an index
+// expression. A clause that declares its variables gives each the type the
 // range yields, so it converts nothing.
 func (s *conversionScan) rangeStmt(r *ast.RangeStmt) {
 	if r.Tok != token.ASSIGN {
 		return
 	}
+	s.mapKey(r.Key)
+	s.mapKey(r.Value)
 	key, value := s.rangeTypes(r.X)
 	if r.Key != nil {
 		s.keep(s.typeOf(r.Key), key, r.X.Pos())

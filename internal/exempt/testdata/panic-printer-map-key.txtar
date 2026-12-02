@@ -1,6 +1,6 @@
 One package that stores a value as the key of a map whose key type is
 fmt.Stringer through an indexed assignment, then panics with a key it ranges
-over, beside a type with an Error method only.
+over, beside a String method that returns a number.
 
 -- go.mod --
 module example.com/mapkey
@@ -20,11 +20,11 @@ type code int
 // String is called only by a test, and by the runtime's panic printer.
 func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
 
-// note has no String method.
-type note int
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
 
-// Error is called only by a test.
-func (n note) Error() string { return "note " + strconv.Itoa(int(n)) }
+// String is called only by a test.
+func (q quiet) String() int { return int(q) }
 
 func report(n int) {
 	m := map[fmt.Stringer]int{}
@@ -34,7 +34,7 @@ func report(n int) {
 			panic(k)
 		}
 	}
-	fmt.Println(int(note(n)))
+	fmt.Println(int(quiet(n)))
 }
 
 func Run() { report(2) }

@@ -304,35 +304,37 @@ func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 }
 
 // The runtime's panic printer calls Error, or else String, on what panic is handed:
-// a value of the type or a pointer to it keeps the type's method, a struct with no
-// name the method it has by promotion, a generic type's method where it has the
-// form at the value's instantiation, and an argument of an interface or
-// type-parameter type, or a pointer to a type parameter, keeps those of every type
-// the program declares or instantiates whose method set has each method name the
-// argument's interface or constraint declares and that is in its type set, only
-// Error where that one declares it. Each archive holds one panic site, so no site
-// answers for another's.
+// a value of the type or a pointer to it keeps the type's method, with the embedded
+// fields on the path to a promoted one, a struct with no name the method it has by
+// promotion, and a generic type's method where it may have the form at the value's
+// instantiation. An argument of an interface or type-parameter type, or a pointer
+// to a type parameter, keeps every String and Error method of the program that
+// takes nothing and returns a string or a type parameter, only Error where the
+// argument's interface declares it. Each archive holds one panic site and its own
+// control, so no site answers for another's.
 func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		archive string
 		want    []string
 	}{
-		{
-			archive: "panic-printer-direct.txtar",
-			want: slices.Concat(qualify("example.com/panics", "PanicError", "Error"),
-				qualify("example.com/panics", "code", "String"), qualify("example.com/panics", "label", "String")),
-		},
+		{archive: "panic-printer-error-method.txtar", want: qualify("example.com/panics", "PanicError", "Error")},
+		{archive: "panic-printer-string-method.txtar", want: qualify("example.com/strvalue", "code", "String")},
+		{archive: "panic-printer-string-pointer-method.txtar", want: qualify("example.com/strpointer", "label", "String")},
+		{archive: "panic-printer-promoted-field.txtar", want: slices.Concat(qualify("example.com/promoted", "inner", "Error"), qualify("example.com/promoted", "wrapper", "inner"))},
 		{archive: "panic-printer-generic-method.txtar", want: qualify("example.com/genericmethod", "msg", "String")},
 		{archive: "panic-printer-generic-method-int.txtar"},
+		{archive: "panic-printer-generic-alias.txtar", want: qualify("example.com/genericalias", "msg", "String")},
 		{archive: "panic-printer-unnamed-struct.txtar", want: qualify("example.com/unnamed", "inner", "Error")},
 		{archive: "panic-printer-interface-argument.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
+		{archive: "panic-printer-reflect-value.txtar", want: qualify("example.com/reflected", "code", "String")},
 		{archive: "panic-printer-type-argument.txtar", want: qualify("example.com/typeargs", "code", "String")},
-		{archive: "panic-printer-generic-uninstantiated.txtar"},
+		{archive: "panic-printer-constraint-type-parameter.txtar", want: qualify("example.com/boundparam", "codes", "String")},
 		{archive: "panic-printer-union-constraint.txtar", want: qualify("example.com/union", "code", "String")},
 		{archive: "panic-printer-type-parameter-pointer.txtar", want: qualify("example.com/typepointer", "code", "String")},
+		{archive: "panic-printer-unnamed-pointer-promotion.txtar", want: qualify("example.com/pointerpromotion", "code", "String")},
 		{archive: "panic-printer-generic-conversion.txtar", want: qualify("example.com/genericconv", "mark", "String")},
-		{archive: "panic-printer-error-precedence.txtar", want: qualify("example.com/precedence", "first", "Error")},
+		{archive: "panic-printer-error-precedence.txtar", want: slices.Concat(qualify("example.com/precedence", "first", "Error"), qualify("example.com/precedence", "second", "Error"))},
 		{archive: "panic-printer-redeclared-value.txtar", want: qualify("example.com/redeclared", "code", "String")},
 		{archive: "panic-printer-map-key.txtar", want: qualify("example.com/mapkey", "code", "String")},
 	} {

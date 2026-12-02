@@ -1,5 +1,5 @@
 One package that panics with a value of a type parameter whose constraint is
-~int, instantiated with one type, beside a type whose underlying type is string.
+~int, instantiated with one type, beside a String method that returns a number.
 
 -- go.mod --
 module example.com/typeargs
@@ -19,14 +19,14 @@ type code int
 // String is called only by a test, and by the runtime's panic printer.
 func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
 
-// quiet is outside the type set of ~int.
-type quiet string
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
 
 // String is called only by a test.
-func (q quiet) String() string { return "quiet " + string(q) }
+func (q quiet) String() int { return int(q) }
 
 func fail[T ~int](v T) { panic(v) }
 
 func Run() { fail(code(2)) }
 
-func Other() { fmt.Println(string(quiet("a"))) }
+func Other() { fmt.Println(int(quiet(1))) }

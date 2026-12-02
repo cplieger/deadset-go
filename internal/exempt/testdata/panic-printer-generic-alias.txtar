@@ -1,0 +1,36 @@
+One package that panics, inside a generic function, with a value of a generic
+type instantiated through a local alias of the function's type parameter, whose
+String method returns its type parameter.
+
+-- go.mod --
+module example.com/genericalias
+
+go 1.27.1
+-- genericalias.go --
+package genericalias
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// msg carries what a command panics with.
+type msg[T any] struct{ v T }
+
+// String is called only by a test, and by the runtime's panic printer.
+func (m msg[T]) String() T { return m.v }
+
+// silent never reaches a panic.
+type silent int
+
+// String is called only by a test.
+func (s silent) String() string { return "silent " + strconv.Itoa(int(s)) }
+
+func fail[T any](v T) {
+	type alias = T
+	panic(msg[alias]{v: v})
+}
+
+func Run() { fail("boom") }
+
+func Other() { fmt.Println(int(silent(1))) }

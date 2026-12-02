@@ -197,9 +197,11 @@ func TestInterfaceSatisfactionRetainsEveryMethodOfAMultiMethodInterfaceAtEverySi
 }
 
 // A short variable declaration that redeclares an interface-typed variable assigns
-// into it, and an indexed assignment or increment on a map stores its key, so each
-// value they store is a conversion to the interface; a name the declaration
-// declares takes the value's own type and converts nothing.
+// into it, and an indexed assignment, an increment or a range clause assigning
+// into an index expression of a map stores its key, the map's type a type
+// parameter's constraint permits included, so each value they store is a
+// conversion to the interface; a name the declaration declares takes the value's
+// own type and converts nothing.
 func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testing.T) {
 	t.Parallel()
 	const archive = "conversion-redeclared-and-map-key.txtar"
@@ -212,7 +214,7 @@ func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testin
 			}
 		}
 	}
-	for _, typeName := range []string{"held", "keyed", "bumped"} {
+	for _, typeName := range []string{"held", "keyed", "bumped", "generic", "rangedKey", "rangedValue"} {
 		if ref := "go://example.com/redeclared#" + typeName + ".Count"; !got[ref] {
 			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its store", archive, ref)
 		}
