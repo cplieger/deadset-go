@@ -145,10 +145,11 @@ func (f *configuredFlags) request(ctx context.Context, stderr io.Writer) (req *r
 	return &run.Request{Config: resolved.Config, Provenance: resolved.Provenance, Scope: resolvedScope, ScopeNamed: document != "", RunDir: invoked}, vocab.ExitClean
 }
 
-// conflictingTarget refuses a target the invocation names whose directory is not the
-// one the scope document names as its target: the repository configuration is read
-// from the analyzed target, so the two must agree. A target left at its default is
-// no name.
+// conflictingTarget refuses a target the invocation names that is not an existing
+// directory, or whose directory is not the one the scope document names as its
+// target: the repository configuration is read from the analyzed target, so the two
+// must agree, and a target that cannot be read is no directory to agree with. A
+// target left at its default is no name.
 func (f *configuredFlags) conflictingTarget(scoped string) error {
 	named := false
 	f.set.Visit(func(held *flag.Flag) { named = named || held.Name == "target" })
@@ -157,11 +158,19 @@ func (f *configuredFlags) conflictingTarget(scoped string) error {
 	}
 	abs, err := filepath.Abs(*f.target)
 	if err != nil {
-		return nil
+		return fmt.Errorf("--target names %s, which does not resolve to a directory: %w", *f.target, err)
 	}
-	given, givenErr := os.Stat(abs)
-	target, targetErr := os.Stat(scoped)
-	if givenErr != nil || targetErr != nil || os.SameFile(given, target) {
+	given, err := os.Stat(abs)
+	switch {
+	case err != nil:
+		return fmt.Errorf("--target names %s, which is not a directory that exists: %w", abs, err)
+	case !given.IsDir():
+		return fmt.Errorf("--target names %s, which is not a directory", abs)
+	}
+	if target, err := os.Stat(scoped); err != nil || !target.IsDir() {
+		return fmt.Errorf("the scope document names %s as the target, which is not a directory that exists", scoped)
+	}
+	if scope.Same(abs, scoped) {
 		return nil
 	}
 	return fmt.Errorf("--target names %s and the scope document names %s as the target: name one, or the same directory", abs, scoped)

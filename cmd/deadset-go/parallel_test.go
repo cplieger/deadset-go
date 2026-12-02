@@ -16,7 +16,6 @@ var serialTests = map[string]string{
 	"TestAnInvocationReadsItsPathsFromItsDirectoryAsAProcessThere":         "the working directory, which it shows invoke never reads",
 	"TestARunCancelledWhileTheToolchainRunsEndsWithTheInterruptedRunClass": "PATH, which names the go command an in-process load runs",
 	"TestARunThatCannotFitExitsWithTheMemoryLine":                          "half a gigabyte of live heap, which stands for a run's",
-	"TestTheBaselineLease": "XDG_CACHE_HOME, which names the directory of the baseline lock files",
 }
 
 func TestEveryTopLevelTestRunsInParallelOrOwnsWhatItsSerialEntryNames(t *testing.T) {

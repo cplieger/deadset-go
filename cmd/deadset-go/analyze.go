@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/failure"
+	"github.com/cplieger/deadset-go/v2/internal/findings"
 	"github.com/cplieger/deadset-go/v2/internal/jsondoc"
 	"github.com/cplieger/deadset-go/v2/internal/run"
 	"github.com/cplieger/deadset-go/v2/internal/suppress"
@@ -107,6 +106,11 @@ type invocation struct {
 	baselineWrite string
 	formats       formatList
 	exitCodeOff   bool
+
+	// rooted marks a run whose configuration names a configured root the Go analysis
+	// reads ([findings.ConfiguresRoots]): its baseline write keeps the narrowing rows
+	// the document holds ([writeBaseline]).
+	rooted bool
 }
 
 // analyze writes the report of one run and returns the verdict the Contract's
@@ -233,6 +237,7 @@ func analyzeFlags(ctx context.Context, dir string, args []string, stderr io.Writ
 	if len(asked.formats) == 0 {
 		asked.formats = slices.Clone(req.Config.Reporters.Formats)
 	}
+	asked.rooted = findings.ConfiguresRoots(&req.Config)
 	if err := asked.read(ctx, *templatePath); err != nil {
 		return invocation{}, nil, flags.unread(ctx, stderr, err)
 	}
@@ -326,21 +331,19 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 	if a.baselineWrite == "" {
 		return nil
 	}
-	return writeBaseline(ctx, a.baselineWrite, recorded, p)
+	return writeBaseline(ctx, a.baselineWrite, recorded, p, a.rooted)
 }
 
 // writeBaseline writes the baseline document at path: the rows this write recorded
-// and every row of another scheme the document there holds. A document it cannot
-// read, a row of either scheme included, is refused before anything is written, so
-// the document stays as it was: one past the Contract's bound with the usage code,
-// as suppression.md's refusal table gives a baseline past it, and any other with the
-// failure code.
-func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance) error {
-	release, err := baselineLease(ctx, path)
-	if err != nil {
-		return failure.Wrap(vocab.RunUnwrittenOutput, err)
-	}
-	defer release()
+// and every row of another scheme the document there holds. In a rooted target, one
+// whose configuration names a configured root the Go analysis reads, it also keeps
+// every go:// row of a narrowing kind as the document held it: the root withholds
+// every such finding, so no round records one, and keeping the row keeps its mark
+// (suppression.md). A document it cannot read, a row of either scheme included, is
+// refused before anything is written, so the document stays as it was: one past the
+// Contract's bound with the usage code, as suppression.md's refusal table gives a
+// baseline past it, and any other with the failure code.
+func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance, rooted bool) error {
 	held, err := suppress.BaselineRows(path)
 	switch {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
@@ -348,57 +351,27 @@ func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p
 	case err != nil:
 		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("read back the rows %s holds: %w", path, err))
 	}
+	kept := core.OtherRows(held, suppress.OwnScheme)
+	if rooted {
+		kept = append(kept, rootHeldRows(held)...)
+	}
 	return publish(ctx, path, func(w io.Writer) error {
-		return core.WriteBaseline(w, recorded, p, core.OtherRows(held, suppress.OwnScheme))
+		return core.WriteBaseline(w, recorded, p, kept)
 	})
 }
 
-// baselineLease takes the exclusive lease suppression.md names for a baseline write,
-// on the lock file [baselineLockPath] names outside the target, so the read of the
-// rows another scheme's writer keeps and the replacement of the document are one
-// step against every other writer that takes it, and no lock file sits beside a
-// committed baseline. Where no user cache directory resolves, or the platform has no
-// advisory file lock, the write takes none, as suppression.md states. It returns the
-// release.
-func baselineLease(ctx context.Context, path string) (func(), error) {
-	lock, err := baselineLockPath(path)
-	if err != nil {
-		return func() {}, nil
+// rootHeldRows is every go:// row of held whose code is unnecessary-export or
+// unnecessary-exposure, in document order.
+func rootHeldRows(held []core.Entry) []core.Entry {
+	var rows []core.Entry
+	for i := range held {
+		row := &held[i]
+		if strings.HasPrefix(row.Symbol, suppress.OwnScheme) &&
+			(row.Code == vocab.UnnecessaryExport || row.Code == vocab.UnnecessaryExposure) {
+			rows = append(rows, *row)
+		}
 	}
-	if made := os.MkdirAll(filepath.Dir(lock), 0o700); made != nil {
-		return nil, fmt.Errorf("create the directory of the baseline lock file %s: %w", lock, made)
-	}
-	lease, err := filesafe.AcquireLease(ctx, lock)
-	switch {
-	case errors.Is(err, errors.ErrUnsupported):
-		return func() {}, nil
-	case errors.Is(err, filesafe.ErrModeTooOpen), errors.Is(err, filesafe.ErrNotOwned),
-		errors.Is(err, filesafe.ErrSymlinkTarget), errors.Is(err, filesafe.ErrNotRegular):
-		return nil, fmt.Errorf("the baseline lock file %s is not a regular file this user owns with mode 0600 (%w): delete it and write the baseline again", lock, err)
-	case err != nil:
-		return nil, fmt.Errorf("take the lease on the baseline lock file %s for %s: %w", lock, path, err)
-	}
-	return func() { _ = lease.Close() }, nil
-}
-
-// baselineLockPath is the lock file of the baseline at path, as suppression.md names
-// it: the lowercase hex SHA-256 of the baseline's absolute path, its directory's
-// symbolic links resolved, followed by .lock, in deadset/baseline-locks under the
-// user cache directory.
-func baselineLockPath(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if dir, linkErr := filepath.EvalSymlinks(filepath.Dir(absolute)); linkErr == nil {
-		absolute = filepath.Join(dir, filepath.Base(absolute))
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(absolute))
-	return filepath.Join(cache, "deadset", "baseline-locks", hex.EncodeToString(sum[:])+".lock"), nil
+	return rows
 }
 
 // verdict names on stderr what the report holds that a reader acts on, and returns

@@ -21,7 +21,8 @@ import (
 )
 
 const explainUsage = "usage: deadset-go explain [--target=DIR] [--scope=FILE] [--config=FILE] [--central=FILE] " +
-	"[--min-confidence=CLASS] [--cascade=DEPTH] SYMBOL"
+	"[--min-confidence=CLASS] [--cascade=DEPTH] SYMBOL\n" +
+	"SYMBOL names a declaration of the target, or a reference a dormant suppression record names; the answer lists the dormant records naming it"
 
 // whyFlags are the three spellings the Contract's CLI table gives an explanation
 // request, each naming the symbol to explain, and each equivalent to naming that
@@ -84,6 +85,14 @@ func explain(ctx context.Context, dir string, args []string, stdout, stderr io.W
 	namedUnbuilt(stderr, set.Unbuilt)
 
 	subject, partial := subjectOf(set.Merged, named)
+	if subject == nil && !declared(set.Merged, named) {
+		if dormant := dormantNaming(set.Result.Dormant, named); len(dormant) > 0 {
+			if err := writeDormantOnly(stdout, named, dormant); err != nil {
+				return unwrittenAnswer(stderr, "explain", err)
+			}
+			return vocab.ExitClean
+		}
+	}
 	if subject == nil {
 		fmt.Fprintf(stderr, "deadset-go: %q names no one symbol of the target\n", named)
 		for _, candidate := range partial {
@@ -262,10 +271,62 @@ func writeExplanation(w io.Writer, set *run.Findings, full bool, subject *invent
 	}
 	writeNamedElsewhere(&held, set.Result.Findings, subject)
 	if withheld := findingAbout(set.Result.RootWithheld, subject); withheld != nil {
-		fmt.Fprintf(&held, "withheld: %s %s, by a configured root: a target that roots anything reports no narrowing, and a record naming this finding is dormant\n",
+		fmt.Fprintf(&held, "withheld: %s %s, by a configured root: a target whose configuration names a root the Go analysis reads reports no narrowing, and a record naming this finding is dormant\n",
 			withheld.Code, withheld.Kind)
 	}
+	writeDormant(&held, dormantBound(set.Result.Dormant, subject.ID))
 	_, err = io.WriteString(w, held.String())
+	return err
+}
+
+// dormantBound is every dormant record bound to the declaration id, in reading order.
+func dormantBound(dormant []findings.DormantRecord, id inventory.SymbolID) []findings.DormantRecord {
+	var held []findings.DormantRecord
+	for i := range dormant {
+		if dormant[i].Bound == id {
+			held = append(held, dormant[i])
+		}
+	}
+	return held
+}
+
+// declared reports whether a declaration of the target carries the reference named.
+func declared(merged *liveness.Merged, named string) bool {
+	return slices.ContainsFunc(merged.Symbols, func(s inventory.Symbol) bool { return s.Ref == named })
+}
+
+// dormantNaming is every dormant record whose recorded reference is the one a request
+// names, in reading order: a record that names a declaration no longer there still
+// has an answer.
+func dormantNaming(dormant []findings.DormantRecord, named string) []findings.DormantRecord {
+	var held []findings.DormantRecord
+	for i := range dormant {
+		if dormant[i].Symbol == named {
+			held = append(held, dormant[i])
+		}
+	}
+	return held
+}
+
+// writeDormant names each dormant record one line apiece: its mechanism, where it is
+// written, its code and what holds it. The report carries none of them, so explain
+// is where a maintainer finds them.
+func writeDormant(w io.Writer, dormant []findings.DormantRecord) {
+	for i := range dormant {
+		record := &dormant[i]
+		fmt.Fprintf(w, "dormant: %s %s at %s:%d for %s, held by %s\n",
+			record.Mechanism.Written(), record.Code, record.Path, record.Line, record.Symbol, record.Held)
+	}
+}
+
+// writeDormantOnly is the answer for a reference no declaration of the target
+// carries that dormant records name: each of them.
+func writeDormantOnly(w io.Writer, named string, dormant []findings.DormantRecord) error {
+	var held strings.Builder
+	fmt.Fprintf(&held, "symbol: %s\n", named)
+	fmt.Fprintln(&held, "declaration: none of the target carries this reference")
+	writeDormant(&held, dormant)
+	_, err := io.WriteString(w, held.String())
 	return err
 }
 

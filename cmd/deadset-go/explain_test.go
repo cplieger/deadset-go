@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/deadset-go/v2/internal/load"
+	core "github.com/cplieger/deadset-spec/v8/suppress"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -545,5 +546,81 @@ func TestExplainNamesANarrowingFindingAConfiguredRootWithholds(t *testing.T) {
 	got := runExplain(t, dir, "go://example.com/app/internal/store#Local")
 	if !strings.Contains(got.stdout, "withheld: DS1501 unnecessary-export, by a configured root") {
 		t.Errorf("explain under a configured root printed\n%s\nwant it to name the withheld DS1501\nstderr: %s", got.stdout, got.stderr)
+	}
+}
+
+// explainDormantModule is the store of narrowing-rooted.txtar under a configured root:
+// two ignore entries record Local's DS1501, one names a declaration that is gone, and
+// a baseline row names DS1501 on Read, which reports no narrowing finding. The root
+// holds every one of them dormant.
+func explainDormantModule(t *testing.T) string {
+	t.Helper()
+
+	return writeModule(t, map[string]string{
+		"go.mod":                  "module example.com/app\n\ngo 1.27.1\n",
+		"internal/store/store.go": "package store\n\n// Local is named only in this file.\ntype Local struct{ N int }\n\n// Read reads the state.\nfunc Read() int { return Local{N: 1}.N }\n",
+		"main.go":                 "package main\n\nimport \"example.com/app/internal/store\"\n\nfunc main() { println(store.Read()) }\n",
+		core.IgnoreFileName: `{
+  "description": "Narrowing records.",
+  "ignore": [
+    { "code": "DS1501", "symbol": "go://example.com/app/internal/store#Local", "path": "internal/store/store.go", "reason": "recorded" },
+    { "code": "DS1501", "symbol": "go://example.com/app/internal/store#Local", "path": "internal/store/store.go", "reason": "recorded twice" },
+    { "code": "DS1501", "symbol": "go://example.com/app/internal/store#Gone", "path": "internal/store/store.go", "reason": "names a declaration that is gone" }
+  ]
+}
+`,
+		core.BaselineFileName: `{
+  "description": "One narrowing row.",
+  "baseline": [
+    { "code": "DS1501", "symbol": "go://example.com/app/internal/store#Read", "path": "internal/store/store.go", "reason": "recorded by deadset-go 1.15.0" }
+  ]
+}
+`,
+		repositoryDocument: `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/elsewhere#Gone"]}}`,
+	})
+}
+
+// explain names every dormant record bound to the subject, one line each with its
+// mechanism, its line, its code and what holds it, since the report carries none: a
+// row on a declaration that reports no narrowing finding, and two entries recording
+// one finding, each with its own line. A reference no declaration carries answers
+// with the dormant records that name it, and one no record names either is refused.
+func TestExplainNamesTheDormantRecordsOfASubject(t *testing.T) {
+	t.Parallel()
+	dir := explainDormantModule(t)
+	const store = "go://example.com/app/internal/store#"
+	for _, tc := range []struct {
+		name, symbol string
+		code         int
+		want         []string
+	}{
+		{name: "a_row_with_no_candidate", symbol: store + "Read", want: []string{
+			"dormant: baseline row DS1501 at " + core.BaselineFileName + ":4 for " + store + "Read, held by a configured root",
+		}},
+		{name: "two_entries_on_one_finding", symbol: store + "Local", want: []string{
+			"dormant: ignore entry DS1501 at " + core.IgnoreFileName + ":4 for " + store + "Local, held by a configured root",
+			"dormant: ignore entry DS1501 at " + core.IgnoreFileName + ":5 for " + store + "Local, held by a configured root",
+		}},
+		{name: "a_declaration_that_is_gone", symbol: store + "Gone", want: []string{
+			"declaration: none of the target carries this reference",
+			"dormant: ignore entry DS1501 at " + core.IgnoreFileName + ":6 for " + store + "Gone, held by a configured root",
+		}},
+		{name: "a_reference_nothing_names", symbol: store + "Unknown", code: vocab.ExitUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := runExplain(t, dir, tc.symbol)
+			if got.code != tc.code {
+				t.Fatalf("explain %s = %d, want %d\nstdout: %s\nstderr: %s", tc.symbol, got.code, tc.code, got.stdout, got.stderr)
+			}
+			for _, line := range tc.want {
+				if !strings.Contains(got.stdout, line+"\n") {
+					t.Errorf("explain %s printed\n%s\nwant the line %q", tc.symbol, got.stdout, line)
+				}
+			}
+			if n := strings.Count(got.stdout, "dormant: "); tc.code == vocab.ExitClean && n != len(tc.want)-strings.Count(strings.Join(tc.want, "\n"), "declaration: ") {
+				t.Errorf("explain %s printed %d dormant lines, want one per record\n%s", tc.symbol, n, got.stdout)
+			}
+		})
 	}
 }

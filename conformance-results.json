@@ -1,16 +1,16 @@
 {
-  "corpus_version": "6.5.0",
+  "corpus_version": "6.6.0",
   "product": {
     "name": "deadset-go",
     "version": "0.0.0-devel",
     "language": "go"
   },
-  "result": "pass",
+  "result": "fail",
   "totals": {
-    "fixtures": 272,
-    "pass": 270,
+    "fixtures": 282,
+    "pass": 277,
     "gap": 0,
-    "fail": 0,
+    "fail": 3,
     "pending": 2
   },
   "fixtures": [
@@ -936,6 +936,101 @@
       "unexpected": []
     },
     {
+      "fixture": "declaration-per-platform-no-edge-names",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "encode",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "declared-configuration-of-a-tested-command",
       "result": "pass",
       "expectations": [
@@ -1475,6 +1570,48 @@
       "expectations": [
         {
           "symbol": "contentType",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "edge-side-naming-a-declaration-per-platform",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
           "result": "pass",
           "actual": {
             "report": "none"
@@ -2423,6 +2560,70 @@
             "retained_by": [
               "encoding-reflection"
             ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-an-interface-of-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "cell.Get",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        },
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -3893,6 +4094,38 @@
       "fixture": "encoding-reflection-type-assert-on-a-field",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-type-assert-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "seq.Range",
           "result": "pass",
@@ -10924,6 +11157,76 @@
       "unexpected": []
     },
     {
+      "fixture": "narrowing-through-a-configured-root",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "Count",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Doc",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Local",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Read",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Row",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Size",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "WirePattern",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "unused",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "symbol_kind": "function",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "narrowing-through-an-exported-declaration",
       "result": "pass",
       "expectations": [
@@ -11188,6 +11491,93 @@
         },
         {
           "symbol": "Reached",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "narrowing-under-an-exact-configured-root",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "AbsentReference",
+          "result": "pass",
+          "actual": {
+            "report": "DS9004",
+            "symbol_kind": "root",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          }
+        },
+        {
+          "symbol": "Document",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Handle",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Helper",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Load",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Open",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OpenReference",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Own",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Reached",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Reference",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Shared",
           "result": "pass",
           "actual": {
             "report": "none"
@@ -11849,6 +12239,154 @@
         }
       ],
       "unexpected": []
+    },
+    {
+      "fixture": "panic-printer-error-method",
+      "result": "fail",
+      "expectations": [
+        {
+          "symbol": "Fault.Error",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "PanicError.Error",
+          "result": "fail",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/coalesce/coalesce.go:14, got DS1102"
+        },
+        {
+          "symbol": "PanicError.Value",
+          "result": "fail",
+          "actual": {
+            "report": "DS1301",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/coalesce/coalesce.go:11, got DS1301"
+        }
+      ],
+      "unexpected": [
+        {
+          "file": "target/coalesce/coalesce.go",
+          "line": 11,
+          "report": "DS1301"
+        },
+        {
+          "file": "target/coalesce/coalesce.go",
+          "line": 14,
+          "report": "DS1102"
+        }
+      ]
+    },
+    {
+      "fixture": "panic-printer-interface-argument",
+      "result": "fail",
+      "expectations": [
+        {
+          "symbol": "note.Error",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain",
+            "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "wrapped.Error",
+          "result": "fail",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/main.go:14, got DS1102"
+        },
+        {
+          "symbol": "wrapped.v",
+          "result": "fail",
+          "actual": {
+            "report": "DS1301",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/main.go:11, got DS1301"
+        }
+      ],
+      "unexpected": [
+        {
+          "file": "target/main.go",
+          "line": 11,
+          "report": "DS1301"
+        },
+        {
+          "file": "target/main.go",
+          "line": 14,
+          "report": "DS1102"
+        }
+      ]
+    },
+    {
+      "fixture": "panic-printer-string-method",
+      "result": "fail",
+      "expectations": [
+        {
+          "symbol": "code.String",
+          "result": "fail",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/main.go:12, got DS1102"
+        },
+        {
+          "symbol": "label.String",
+          "result": "fail",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/main.go:19, got DS1102"
+        },
+        {
+          "symbol": "label.name",
+          "result": "fail",
+          "actual": {
+            "report": "DS1301",
+            "confidence": "certain"
+          },
+          "message": "want no finding at target/main.go:16, got DS1301"
+        }
+      ],
+      "unexpected": [
+        {
+          "file": "target/main.go",
+          "line": 12,
+          "report": "DS1102"
+        },
+        {
+          "file": "target/main.go",
+          "line": 16,
+          "report": "DS1301"
+        },
+        {
+          "file": "target/main.go",
+          "line": 19,
+          "report": "DS1102"
+        }
+      ]
     },
     {
       "fixture": "part-finding-never-pending",

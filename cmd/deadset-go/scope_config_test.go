@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -77,5 +78,37 @@ func TestAnalyzeRefusesATargetTheScopeDocumentContradicts(t *testing.T) {
 	}
 	if code := invoke(t.Context(), dir, []string{"analyze", "--target=target", "--scope=scope.json", "--report=" + filepath.Join(sandbox.Dir(t), "r.json")}, &stdout, &stderr); code == vocab.ExitUsage {
 		t.Errorf("analyze --target=target --scope=scope.json = usage, want the run: the two name one directory\nstderr: %s", stderr.String())
+	}
+}
+
+// A target the invocation names beside a scope document must be a directory that
+// exists, as the scope document's own operands must: a missing target, a link to
+// nothing and a regular file are each a usage error rather than a run over the
+// scope document's target alone.
+func TestAnalyzeRefusesAScopedTargetThatIsNoDirectory(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string) string
+	}{
+		{name: "a_missing_target", setup: func(*testing.T, string) string { return "missing" }},
+		{name: "a_dangling_link", setup: func(t *testing.T, dir string) string {
+			if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling")); err != nil {
+				t.Skipf("this platform makes no symbolic link: %v", err)
+			}
+			return "dangling"
+		}},
+		{name: "a_regular_file", setup: func(*testing.T, string) string { return "scope.json" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := scopedTrees(t, `{"target": {"kind": "application"}}`, `{"target": {"kind": "application"}}`)
+			target := tc.setup(t, dir)
+			var stdout, stderr bytes.Buffer
+			code := invoke(t.Context(), dir, []string{"analyze", "--target=" + target, "--scope=scope.json", "--report=" + filepath.Join(sandbox.Dir(t), "r.json")}, &stdout, &stderr)
+			if code != vocab.ExitUsage {
+				t.Errorf("analyze --target=%s --scope=scope.json = %d, want %d\nstderr: %s", target, code, vocab.ExitUsage, stderr.String())
+			}
+		})
 	}
 }

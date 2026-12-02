@@ -90,14 +90,14 @@ The severity of `DS9003` and `DS9004` is fixed. A severity key naming either cod
 | Verb | What it does |
 | --- | --- |
 | `analyze` | Loads the target and its declared consumers, writes the report, exits with the verdict |
-| `explain` | Says why one symbol is dead, why it is live, or why it was not reported |
+| `explain` | Says why one symbol is dead, why it is live, or why it was not reported, and lists the dormant suppression records that name it |
 | `print-config` | Prints the resolved configuration with the source of every setting |
 | `print-roots` | Prints the resolved root set |
 | `print-retained` | Prints every symbol an exemption held back, with the classes that held it |
 | `describe` | Prints the analyzer, the contract version, the schema versions and the conformance record as JSON |
 | `version` | Prints the analyzer version and the contract version |
 
-Every verb that resolves a configuration takes `--target` for the target root, `--config` and `--central` for the two configuration files, and `--min-confidence`. `analyze` and `explain` also take `--scope` for the scope document naming the target and its declared consumers.
+Every verb that resolves a configuration takes `--target` for the target root, `--config` and `--central` for the two configuration files, and `--min-confidence`. `analyze` and `explain` also take `--scope` for the scope document naming the target and its declared consumers; a `--target` named beside it must be an existing directory, the scope document's target. `explain` exits 0 with its answer, 2 for a reference that names no one symbol of the target and no dormant record, and 3 for a failed run. A reference no declaration carries any longer, which a dormant record still names, is answered with those records.
 
 Five flags supply a setting and outrank both configuration files for it:
 

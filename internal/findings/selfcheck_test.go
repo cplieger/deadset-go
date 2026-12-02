@@ -49,7 +49,7 @@ func suppressed(t *testing.T, archive string, resolved config.Config) *Input {
 	in.Refusals = slices.Concat(inlineRefused, entryRefused, rowRefused)
 	swept, unmarked := liveness.Of(in.Merged).Sweeps(&liveness.SweepPolicy{
 		Exempt: in.Exempt,
-		Marked: suppress.Marked(Seeding(in.Config, in.Marks)),
+		Marked: suppress.Marked(in.Marks),
 		Mode:   facts.Mode{Production: true},
 	})
 	in.Sweep, in.Unmarked = &swept, unmarked

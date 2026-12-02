@@ -89,9 +89,13 @@ type pass struct {
 	withdrawnMarks bool
 
 	// openConsumers marks a run whose configuration names a configured root of
-	// this analyzer's scheme ([configuresRoots]): the narrowing kinds' findings are
+	// this analyzer's scheme ([ConfiguresRoots]): the narrowing kinds' findings are
 	// withheld as a hold withholds one ([pass.rootWithheld]).
 	openConsumers bool
+
+	// unpublished turns [pass.publish] off, for a test alone: the pass then
+	// publishes what a run with no root would, every other effect of the root kept.
+	unpublished bool
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read
@@ -167,7 +171,7 @@ func newPass(in *Input) (*pass, error) {
 		a.counted = writesAndReads(a)
 		a.writeOnly = writeOnlySubjects(a)
 	}
-	a.openConsumers = configuresRoots(in.Config)
+	a.openConsumers = ConfiguresRoots(in.Config)
 	a.skipped = make(map[inventory.SymbolID]bool)
 	for i := range in.TypeErrorSkips {
 		for _, id := range in.TypeErrorSkips[i].Declarations {

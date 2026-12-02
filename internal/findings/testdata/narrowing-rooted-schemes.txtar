@@ -1,0 +1,37 @@
+An application whose internal package store declares Local, named only in its own
+file, and Read, which the command uses. Ignore entries name DS1501 on Local in the
+go:// scheme, which records its finding, twice, on Read, which reports no
+narrowing, and on Gone, a declaration that is not there, and DS1501 on a ts://
+symbol, which another analyzer decides. A last entry names DS1002 on Local, which
+is live, as a stale control.
+
+-- go.mod --
+module example.com/schemes
+
+go 1.27
+-- internal/store/store.go --
+package store
+
+// Local is referenced only inside this file.
+type Local struct{ N int }
+
+// Read reads the state.
+func Read() int { return Local{N: 1}.N }
+-- main.go --
+package main
+
+import "example.com/schemes/internal/store"
+
+func main() { println(store.Read()) }
+-- deadset-ignore.json --
+{
+  "description": "Narrowing records in two schemes and a stale control.",
+  "ignore": [
+    {"code": "DS1501", "symbol": "go://example.com/schemes/internal/store#Local", "path": "internal/store/store.go", "reason": "recorded"},
+    {"code": "DS1501", "symbol": "go://example.com/schemes/internal/store#Local", "path": "internal/store/store.go", "reason": "recorded twice"},
+    {"code": "DS1501", "symbol": "go://example.com/schemes/internal/store#Read", "path": "internal/store/store.go", "reason": "no narrowing finding"},
+    {"code": "DS1501", "symbol": "go://example.com/schemes/internal/store#Gone", "path": "internal/store/store.go", "reason": "gone"},
+    {"code": "DS1501", "symbol": "ts://@example/web/src/a.ts#A", "path": "src/a.ts", "reason": "the TS analyzer decides it"},
+    {"code": "DS1002", "symbol": "go://example.com/schemes/internal/store#Local", "path": "internal/store/store.go", "reason": "names a live declaration"}
+  ]
+}

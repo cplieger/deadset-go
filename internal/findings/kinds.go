@@ -425,6 +425,10 @@ type Result struct {
 	// publication ([pass.publish]), which explain names: the report counts none.
 	RootWithheld []Finding
 
+	// Dormant is every record the ledger found dormant, in reading order, which
+	// explain names: the report carries none ([pass.dormant]).
+	Dormant []DormantRecord
+
 	InEffect int
 	Reasons  int
 }
@@ -502,7 +506,7 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	kept, withheld := in.reportable(findings, ledger)
 	slices.SortStableFunc(kept, compare)
 	in.annotate(kept)
-	result := Result{Withheld: withheld, Stale: in.stale(ledger, would)}
+	result := Result{Withheld: withheld, Stale: in.stale(ledger, would), Dormant: in.dormant(ledger, would)}
 	result.Findings, result.Evaluations = in.evaluate(kept)
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)

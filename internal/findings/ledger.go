@@ -145,6 +145,67 @@ func (in *pass) ledgerFinding(found *Finding) *core.Finding {
 	}
 }
 
+// DormantRecord is one record the ledger found dormant: neither in effect nor stale,
+// so no finding and no count of the report names it (suppression.md).
+type DormantRecord struct {
+	Mechanism core.Mechanism
+	Code      vocab.Code
+
+	// Symbol is the reference the record names as it is written, which can name a
+	// declaration that is gone.
+	Symbol string
+
+	// Path and Line are where the record is written: the directive's line, or the
+	// brace opening the entry or the row.
+	Path string
+
+	// Bound is the declaration the record bound, empty where it bound none.
+	Bound inventory.SymbolID
+
+	// Held is what holds it dormant: the hold or the dial withholding the
+	// findings it matches, or, matching none, the hold or the severity on its code.
+	Held core.Withholding
+
+	Line int
+}
+
+// dormant is every record the ledger found dormant, in reading order, each with
+// what holds it ([DormantRecord.Held]).
+func (in *pass) dormant(ledger *core.Ledger, would []core.Finding) []DormantRecord {
+	var held []DormantRecord
+	for i := range in.Marks {
+		if ledger.Verdicts[i] != core.Dormant {
+			continue
+		}
+		record := &in.Marks[i]
+		held = append(held, DormantRecord{
+			Mechanism: record.Mechanism,
+			Code:      record.Code,
+			Symbol:    record.Symbol,
+			Path:      ReportedPath(record.Site.Path),
+			Line:      record.Site.Line,
+			Bound:     inventory.SymbolID(record.Bound),
+			Held:      in.dormantBy(record, would),
+		})
+	}
+	return held
+}
+
+// dormantBy is what holds one dormant record: a configured root where it holds the
+// record's code as a whole, else the withholding of a finding of the record's code
+// about the declaration it bound, else the severity its code is set to.
+func (in *pass) dormantBy(record *core.Record, would []core.Finding) core.Withholding {
+	if in.holdsCode(record.Code) {
+		return core.WithheldByConfiguredRoot
+	}
+	for i := range would {
+		if found := &would[i]; record.Bound != "" && found.Decl == record.Bound && found.Code == record.Code && found.Withheld != "" {
+			return found.Withheld
+		}
+	}
+	return core.WithheldBySeverity
+}
+
 // stale is one record per site whose every record the ledger found stale, in
 // reading order, naming every stale code of the site, because a maintainer edits
 // one line, then [core.Beside] over would as the ledger decided it.

@@ -48,7 +48,7 @@ func (p *Prepared) sweep(r *round) (*Swept, error) {
 		return nil, err
 	}
 	swept, unmarked := p.Graph.Sweeps(&liveness.SweepPolicy{
-		Marked:       suppress.Marked(findings.Seeding(&p.req.Config, marks)),
+		Marked:       suppress.Marked(marks),
 		Exempt:       p.Exemptions,
 		TestEvidence: p.testEvidence,
 		Unseen:       p.unseen,

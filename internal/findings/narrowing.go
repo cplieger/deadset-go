@@ -11,7 +11,6 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/roots"
 	"github.com/cplieger/deadset-go/v2/internal/scope"
-	core "github.com/cplieger/deadset-spec/v8/suppress"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -91,31 +90,19 @@ func newNarrowing(in *pass) *narrowing {
 	return n
 }
 
-// configuresRoots reports whether the configuration names an entry of roots.patterns
+// ConfiguresRoots reports whether the configuration names an entry of roots.patterns
 // the Go analysis reads, a pattern or an exact reference: the predicate root matching
 // applies ([vocab.ReadsRoot]), so an entry with no scheme or a wildcard in its scheme
 // counts as an entry of the go:// scheme does.
-func configuresRoots(c *config.Config) bool {
+func ConfiguresRoots(c *config.Config) bool {
 	return c != nil && slices.ContainsFunc(c.Roots.Patterns, func(entry string) bool {
 		return vocab.ReadsRoot([]vocab.Language{vocab.Go}, entry)
 	})
 }
 
-// Seeding is the records whose marks seed liveness ([suppress.Marked]): every record,
-// but a record of a narrowing kind in a run whose configuration roots anything
-// ([configuresRoots]). Such a record is dormant, held for the ledger's accounting
-// alone, so it keeps nothing live: a dead declaration it names is reported as with no
-// record, as suppression.md's mark rule states.
-func Seeding(c *config.Config, records []core.Record) []core.Record {
-	if !configuresRoots(c) {
-		return records
-	}
-	return slices.DeleteFunc(slices.Clone(records), func(r core.Record) bool { return narrowingCode(r.Code) })
-}
-
 // rootWithheld reports whether a configured root withholds one finding from
 // publication: a finding of a narrowing kind, in a run whose configuration roots
-// anything ([configuresRoots]). A configured root states that code outside the
+// anything ([ConfiguresRoots]). A configured root states that code outside the
 // analysis uses the target in ways the run does not see, so the consumer set is
 // open, and narrowing advice needs a closed one. The run computes the finding, its
 // component and its edge evaluations as it does with no root, and [pass.publish]
@@ -132,7 +119,7 @@ func (in *pass) rootWithheld(found *Finding) bool {
 // pending finding an edge evaluation carries stays, since the merge decides the
 // edge with it ([merge.md]'s rooted languages).
 func (in *pass) publish(result *Result) {
-	if !in.openConsumers {
+	if !in.openConsumers || in.unpublished {
 		return
 	}
 	keep := func(all []Finding) []Finding {

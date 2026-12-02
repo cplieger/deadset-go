@@ -94,7 +94,7 @@ func runBaselineVector(t *testing.T, dir string) {
 		}
 	}
 	provenance := core.Provenance{Analyzer: envelope.Analyzer.Name, Version: envelope.Analyzer.Version}
-	err := writeBaseline(t.Context(), target, rows, provenance)
+	err := writeBaseline(t.Context(), target, rows, provenance, false)
 	written, readErr := os.ReadFile(target)
 	if readErr != nil {
 		t.Fatalf("read the baseline %s: %v", target, readErr)
@@ -406,5 +406,81 @@ func TestABaselineWriteOverADocumentPastTheBoundLeavesItUnread(t *testing.T) {
 				t.Errorf("the refused write left %d bytes, %v, want the document as it was", len(body), err)
 			}
 		})
+	}
+}
+
+// rootedBaselineModule is an application whose configuration roots its main function:
+// Wide is exported and called only by main, and calls the private inner; api.Serve is
+// exported from a package outside internal; spare is called by nothing. Its baseline
+// holds a Go DS1501 row on Wide, a Go DS1502 row on Serve, a Go DS1002 row on spare
+// and a TS DS1501 row. calls is how main calls Wide.
+func rootedBaselineModule(t *testing.T, calls string) (dir, baseline string) {
+	t.Helper()
+
+	dir = writeModule(t, map[string]string{
+		"go.mod":         "module example.com/app\n\ngo 1.27.1\n",
+		"main.go":        "package main\n\nimport \"example.com/app/pkg/api\"\n\nfunc main() { println(" + calls + "api.Serve()) }\n\n// Wide is exported and called only here.\nfunc Wide() int { return inner() }\n\nfunc inner() int { return 1 }\n\nfunc spare() {}\n",
+		"pkg/api/api.go": "package api\n\n// Serve serves.\nfunc Serve() int { return 2 }\n",
+		core.BaselineFileName: `{"baseline": [
+  {"code": "DS1501", "symbol": "go://example.com/app#Wide", "path": "main.go", "reason": "recorded by deadset-go 1.15.0"},
+  {"code": "DS1502", "symbol": "go://example.com/app/pkg/api#Serve", "path": "pkg/api/api.go", "reason": "recorded by deadset-go 1.15.0"},
+  {"code": "DS1002", "symbol": "go://example.com/app#spare", "path": "main.go", "reason": "recorded by deadset-go 1.15.0"},
+  {"code": "DS1501", "symbol": "ts://@example/app/src/a.ts#A", "path": "src/a.ts", "reason": "recorded by deadset-ts 7.0.0"}
+]}`,
+		repositoryDocument: `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/app#main"]}}`,
+	})
+	return dir, filepath.Join(dir, core.BaselineFileName)
+}
+
+// A baseline write in a target that configures a root the Go analysis reads keeps
+// every Go row of a narrowing kind as the document held it and records none, since
+// the root withholds every such finding, and keeps the other scheme's row: all four
+// rows stay. A fresh run reads the document back with no stale row and the DS1002
+// row in effect. The kept DS1501 row still marks Wide live, so once main stops
+// calling Wide, neither Wide nor the inner it calls is reported.
+func TestARootedBaselineWriteKeepsEveryNarrowingRow(t *testing.T) {
+	t.Parallel()
+	dir, baseline := rootedBaselineModule(t, "Wide() + ")
+	before, err := os.ReadFile(baseline)
+	if err != nil {
+		t.Fatalf("Setup: read %s: %v", baseline, err)
+	}
+	held := baselineVectorRows(t, baseline, before)
+	runAnalyze(t, dir, "--baseline-write="+baseline)
+
+	after, err := os.ReadFile(baseline)
+	if err != nil {
+		t.Fatalf("read the baseline %s: %v", baseline, err)
+	}
+	written := baselineVectorRows(t, baseline, after)
+	for _, row := range held {
+		kept := slices.ContainsFunc(written, func(got baselineVectorRow) bool {
+			same := got.Code == row.Code && got.Symbol == row.Symbol && got.Path == row.Path
+			return same && (row.Code == string(vocab.UnusedUnexported) || got.Reason == row.Reason)
+		})
+		if !kept {
+			t.Errorf("the rooted write dropped or changed the row %+v: it wrote %+v", row, written)
+		}
+	}
+	if len(written) != len(held) {
+		t.Errorf("the rooted write wrote %d rows, want the %d it held: %+v", len(written), len(held), written)
+	}
+
+	read := runAnalyze(t, dir)
+	envelope := envelopeAt(t, read.reportPath)
+	if len(envelope.StaleSuppressions) != 0 || envelope.Totals.SuppressionsInEffect != 1 {
+		t.Errorf("the read-back reports %d stale rows and %d in effect, want none stale and the DS1002 row in effect: %+v",
+			len(envelope.StaleSuppressions), envelope.Totals.SuppressionsInEffect, envelope.StaleSuppressions)
+	}
+
+	dir, _ = rootedBaselineModule(t, "")
+	if err := sandbox.WriteFile(filepath.Join(dir, core.BaselineFileName), after, 0o600); err != nil {
+		t.Fatalf("Setup: write the baseline the first tree wrote: %v", err)
+	}
+	unreferenced := envelopeAt(t, runAnalyze(t, dir).reportPath)
+	for i := range unreferenced.Findings {
+		if ref := unreferenced.Findings[i].Symbol.Ref; ref == "go://example.com/app#Wide" || ref == "go://example.com/app#inner" {
+			t.Errorf("with Wide uncalled the run reports %s %s, want it live through the kept DS1501 row", unreferenced.Findings[i].Code, ref)
+		}
 	}
 }
