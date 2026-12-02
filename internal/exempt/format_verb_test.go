@@ -318,6 +318,10 @@ func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
 		archive string
 		want    []string
 	}{
+		{archive: "panic-printer-consumer-panic.txtar", want: qualify("example.com/target", "code", "String")},
+		{archive: "panic-printer-unfollowed-promotion.txtar", want: slices.Concat(qualify("example.com/promotion", "inner", "Error"), qualify("example.com/promotion", "wrapper", "inner"))},
+		{archive: "panic-printer-method-type-parameter.txtar"},
+		{archive: "panic-printer-standard-must.txtar", want: qualify("example.com/standardmust", "failure", "Error")},
 		{archive: "panic-printer-error-method.txtar", want: qualify("example.com/panics", "PanicError", "Error")},
 		{archive: "panic-printer-string-method.txtar", want: qualify("example.com/strvalue", "code", "String")},
 		{archive: "panic-printer-string-pointer-method.txtar", want: qualify("example.com/strpointer", "label", "String")},

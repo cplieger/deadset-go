@@ -1,0 +1,56 @@
+A library whose loaded consumer panics with an interface value the library
+returns, beside a String method that returns a number. The class retains the
+first String and not the second.
+
+-- target/go.mod --
+module example.com/target
+
+go 1.27.0
+-- target/target.go --
+// Package target hands out a status its consumer panics with.
+package target
+
+import "strconv"
+
+// code is a status a consumer panics with.
+type code int
+
+// String is called only by a test, and by the runtime's panic printer.
+func (c code) String() string { return "code " + strconv.Itoa(int(c)) }
+
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
+
+// String is called only by a test.
+func (q quiet) String() int { return int(q) }
+
+// Value returns a status as an interface value.
+func Value() any { return code(1) }
+
+// Size returns a quiet number.
+func Size() int { return int(quiet(2)) }
+-- httpwire/go.mod --
+module example.com/httpwire
+
+go 1.27.0
+
+require example.com/target v0.0.0
+
+replace example.com/target => ../target
+-- httpwire/main.go --
+// Command httpwire panics with the status the target hands out.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"example.com/target"
+)
+
+func main() {
+	fmt.Println(target.Size())
+	if len(os.Args) > 1 {
+		panic(target.Value())
+	}
+}

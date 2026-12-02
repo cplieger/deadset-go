@@ -1,0 +1,20 @@
+One package that panics with a value whose String method declares a type
+parameter of its own, which satisfies no interface. The class retains nothing.
+
+-- go.mod --
+module example.com/typeparammethod
+
+go 1.27.1
+-- typeparammethod.go --
+package typeparammethod
+
+import "strconv"
+
+// code has a String method of its own type parameter, which satisfies no
+// interface, so the runtime prints a code as a number.
+type code int
+
+// String is called only by a test.
+func (c code) String[P any]() string { return "code " + strconv.Itoa(int(c)) }
+
+func Run() { panic(code(2)) }

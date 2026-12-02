@@ -26,6 +26,7 @@ type Conversion struct {
 	Interface types.Type
 	To        *types.Interface
 	Callee    *types.Package // on an argument site, the package declaring the function called
+	Func      *types.Func    // on an argument site, the function or method called, where the call names one
 	Name      string
 
 	// Held is, on a site an assertion derives, the position of the assertion and
@@ -67,6 +68,7 @@ type conversionScan struct {
 	at         *inventory.Positions
 	info       *types.Info    // the type information of the variant compiling the file being walked
 	callee     *types.Package // the package of the call whose arguments are being recorded
+	calleeFunc *types.Func    // the function of that call, where it names one
 	results    []types.Type   // the result types of the enclosing function
 	sites      []Conversion
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
@@ -318,9 +320,10 @@ func (s *conversionScan) call(c *ast.CallExpr) {
 		return
 	}
 	s.errorsAs(c)
-	held := s.callee
+	held, heldFunc := s.callee, s.calleeFunc
 	s.callee = s.calleePackage(c.Fun)
-	defer func() { s.callee = held }()
+	s.calleeFunc, _ = s.info.Uses[calleeName(c.Fun)].(*types.Func)
+	defer func() { s.callee, s.calleeFunc = held, heldFunc }()
 	// One call supplying every parameter from one multi-valued operand.
 	if len(c.Args) == 1 && !c.Ellipsis.IsValid() {
 		if tuple, ok := s.typeOf(c.Args[0]).(*types.Tuple); ok {
@@ -563,7 +566,7 @@ func (s *conversionScan) keep(dst, from types.Type, pos token.Pos) {
 	if iface == nil || !concrete(from) {
 		return
 	}
-	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee})
+	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee, Func: s.calleeFunc})
 	s.holders = append(s.holders, s.holder)
 }
 

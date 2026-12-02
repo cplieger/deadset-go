@@ -1,0 +1,36 @@
+One package that panics with an interface value holding a struct whose Error
+method is promoted from an embedded pointer field, beside a String method that
+returns a number. The class retains the Error method and the embedded field.
+
+-- go.mod --
+module example.com/promotion
+
+go 1.27.1
+-- promotion.go --
+package promotion
+
+import (
+	"fmt"
+	"strconv"
+)
+
+// inner is the error a wrapper carries.
+type inner struct{ n int }
+
+// Error is called only by a test, and by the runtime's panic printer.
+func (i *inner) Error() string { return "inner " + strconv.Itoa(i.n) }
+
+// wrapper has inner's Error by promotion.
+type wrapper struct{ *inner }
+
+// quiet prints as a number, so the panic printer never calls its String.
+type quiet int
+
+// String is called only by a test.
+func (q quiet) String() int { return int(q) }
+
+func box() any { return wrapper{&inner{n: 1}} }
+
+func Run() { panic(box()) }
+
+func Other() { fmt.Println(int(quiet(1))) }

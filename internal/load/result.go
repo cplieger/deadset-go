@@ -245,6 +245,10 @@ type Source struct {
 	Fset  *token.FileSet
 	Info  *types.Info
 	Files []*ast.File
+
+	// Complete reports whether every compiled file was read and parsed and the
+	// package type-checked with no error, so the source answers for all of it.
+	Complete bool
 }
 
 // Sources reads the [Source] of packages of one load, each once outside memory
@@ -325,13 +329,17 @@ func (c *Sources) drop() {
 func readSource(names scope.Root, p *packages.Package) *Source {
 	fset := token.NewFileSet()
 	var files []*ast.File
+	complete := true
 	for _, name := range p.CompiledGoFiles {
 		src, err := os.ReadFile(name)
 		if err != nil {
+			complete = false
 			continue
 		}
 		if f, err := names.Parse(fset, name, src, parser.SkipObjectResolution); err == nil && f.Name.Name == p.Name {
 			files = append(files, f)
+		} else {
+			complete = false
 		}
 	}
 	if len(files) == 0 {
@@ -343,11 +351,11 @@ func readSource(names scope.Root, p *packages.Package) *Source {
 		Types:     make(map[ast.Expr]types.TypeAndValue),
 		Instances: make(map[*ast.Ident]types.Instance),
 	}
-	conf := types.Config{Importer: importer{pkg: p}, Error: func(error) {}}
-	// The Error function above drops every error: a package the configuration
-	// cannot fully check still answers what it resolved.
+	conf := types.Config{Importer: importer{pkg: p}, Error: func(error) { complete = false }}
+	// The Error function above records and drops every error: a package the
+	// configuration cannot fully check still answers what it resolved.
 	_, _ = conf.Check(p.PkgPath, fset, files, info)
-	return &Source{Fset: fset, Files: files, Info: info}
+	return &Source{Fset: fset, Files: files, Info: info, Complete: complete}
 }
 
 // TypesIDs is the [PackageID] of every package the load reads, the target's
