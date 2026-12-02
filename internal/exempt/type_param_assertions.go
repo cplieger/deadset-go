@@ -13,21 +13,16 @@ import (
 )
 
 // typeParamAssertionOf is the package whose source writes an assertion whose
-// asserted type, or whose operand's type, is a type parameter or an interface built
-// from one: the program's own first, then a package outside the program that
-// belongs to a module, then a generic function of the standard library that the
-// program instantiates with an interface or a type parameter and whose body asserts
-// so ([stdAssertions]). Each instantiation decides what such an assertion asserts,
-// so any type may answer it with any of its methods.
+// asserted type is built from a type parameter, or whose operand's interface is
+// ([opensAssertion]), or instantiates a generic function of the standard library
+// with an interface or a type parameter where that function asserts so
+// ([stdAssertions]): the program's own first, then a package outside the program
+// that belongs to a module, read alike. Each instantiation decides what such an
+// assertion asserts, so any type may answer it with any of its methods.
 func typeParamAssertionOf(in *Program) (*types.Package, bool) {
 	program, found := programAssertsTypeParam(in)
 	if found != nil {
 		return found, true
-	}
-	for _, pkg := range dependencies(program) {
-		if dependencyAssertsTypeParam(in, pkg) {
-			return pkg, true
-		}
 	}
 	std := stdAssertions{sources: in.sources, known: make(map[string]bool)}
 	for _, p := range in.Facts.Program() {
@@ -35,6 +30,11 @@ func typeParamAssertionOf(in *Program) (*types.Package, bool) {
 			continue
 		}
 		if pkg, asserts := std.instantiated(p.TypesInfo, program); asserts {
+			return pkg, true
+		}
+	}
+	for _, pkg := range dependencies(program) {
+		if dependencyAssertsTypeParam(in, &std, program, pkg) {
 			return pkg, true
 		}
 	}
@@ -59,13 +59,21 @@ func programAssertsTypeParam(in *Program) (map[*types.Package]bool, *types.Packa
 }
 
 // dependencyAssertsTypeParam reports whether the source of one package outside the
-// program that belongs to a module and declares a generic writes such an assertion.
-func dependencyAssertsTypeParam(in *Program, pkg *types.Package) bool {
-	if !in.sources.InModule(pkg) || !declaresGeneric(pkg) {
+// program that belongs to a module writes such an assertion or such an
+// instantiation of the standard library, as the program's own source is read.
+func dependencyAssertsTypeParam(in *Program, std *stdAssertions, program map[*types.Package]bool, pkg *types.Package) bool {
+	if !in.sources.InModule(pkg) {
 		return false
 	}
 	source, read := in.sources.Read(pkg)
-	return read && slices.ContainsFunc(source.Files, func(f *ast.File) bool { return assertsTypeParam(f, source.Info) })
+	if !read {
+		return false
+	}
+	if slices.ContainsFunc(source.Files, func(f *ast.File) bool { return assertsTypeParam(f, source.Info) }) {
+		return true
+	}
+	_, asserts := std.instantiated(source.Info, program)
+	return asserts
 }
 
 // dependencies is every package the program imports at any depth that is not one of
@@ -91,49 +99,51 @@ func dependencies(program map[*types.Package]bool) []*types.Package {
 	return found
 }
 
-// declaresGeneric reports whether a package declares a generic function, a method of
-// a generic type, or a generic method: the only bodies an assertion to a type
-// parameter can stand in.
-func declaresGeneric(pkg *types.Package) bool {
-	scope := pkg.Scope()
-	return slices.ContainsFunc(scope.Names(), func(name string) bool {
-		switch obj := scope.Lookup(name).(type) {
-		case *types.Func:
-			return obj.Signature().TypeParams().Len() > 0
-		case *types.TypeName:
-			named, isNamed := obj.Type().(*types.Named)
-			return isNamed && hasGenericMethod(named)
-		}
-		return false
-	})
-}
-
-// hasGenericMethod reports whether a defined type has a method whose body can name a
-// type parameter: any method of a generic type, and a generic method.
-func hasGenericMethod(named *types.Named) bool {
-	for m := range named.Methods() {
-		if named.TypeParams().Len() > 0 || m.Signature().TypeParams().Len() > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 // assertsTypeParam reports whether a syntax tree writes an assertion whose asserted
-// type or operand's type is a type parameter or an interface built from one.
+// type is built from a type parameter, or whose operand's interface is, or refers to
+// errors.As, errors.AsType or reflect.TypeAssert other than as a call's callee: a
+// function value, an argument or an assignment, which asserts what no call states.
 func assertsTypeParam(n ast.Node, info *types.Info) bool {
+	callees := make(map[*ast.Ident]bool)
+	ast.Inspect(n, func(n ast.Node) bool {
+		if call, isCall := n.(*ast.CallExpr); isCall {
+			if id := calleeIdent(call.Fun); id != nil {
+				callees[id] = true
+			}
+		}
+		return true
+	})
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
+		if id, isIdent := n.(*ast.Ident); isIdent && !callees[id] && assertingFunc(info.Uses[id]) {
+			found = true
+		}
 		found = found || opensAssertion(n, info)
 		return !found
 	})
 	return found
 }
 
+// assertingFunc reports whether obj is errors.As, errors.AsType or reflect.TypeAssert.
+func assertingFunc(obj types.Object) bool {
+	fn, isFunc := obj.(*types.Func)
+	if !isFunc || fn.Pkg() == nil {
+		return false
+	}
+	switch fn.Pkg().Path() {
+	case "errors":
+		return fn.Name() == "As" || fn.Name() == "AsType"
+	case "reflect":
+		return fn.Name() == reflectTypeAssert
+	}
+	return false
+}
+
 // opensAssertion reports whether one node is such an assertion: a type assertion,
 // the x.(type) of a type switch, a type switch case, errors.As and errors.AsType
 // ([facts.ErrorsAsTarget]), errors.As whose target's type is known only at run time
-// ([facts.ErrorsAsOpaque]), and reflect.TypeAssert.
+// ([facts.ErrorsAsOpaque]), and reflect.TypeAssert. An operand's type is always an
+// interface, so one test serves both sides.
 func opensAssertion(n ast.Node, info *types.Info) bool {
 	switch n := n.(type) {
 	case *ast.TypeAssertExpr:
@@ -150,9 +160,10 @@ func opensAssertion(n ast.Node, info *types.Info) bool {
 	return false
 }
 
-// openType reports whether t is a type parameter or an interface built from one.
+// openType reports whether t is built from a type parameter: the parameter itself,
+// or a type such as *T, []T, map[K]T or an interface that mentions one.
 func openType(t types.Type) bool {
-	return t != nil && types.IsInterface(t) && len(facts.TypeParamsIn(t)) > 0
+	return t != nil && len(facts.TypeParamsIn(t)) > 0
 }
 
 // stdAssertions answers which generic functions of the standard library write such
@@ -184,8 +195,8 @@ func (s *stdAssertions) instantiated(info *types.Info, program map[*types.Packag
 }
 
 // answeredAtCall reports whether fn is errors.AsType or reflect.TypeAssert, whose
-// assertion the program's call states itself: [opensAssertion] reads its type
-// argument there, and an interface argument asserts that interface.
+// assertion a direct call states itself: [opensAssertion] reads its type argument
+// there, and [assertsTypeParam] fires on any other reference to them.
 func answeredAtCall(fn *types.Func) bool {
 	switch fn.Pkg().Path() {
 	case "errors":

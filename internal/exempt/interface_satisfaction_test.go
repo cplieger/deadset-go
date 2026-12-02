@@ -765,6 +765,9 @@ func TestAnAssertionToATypeParameterRetainsEveryMethodOfEveryType(t *testing.T) 
 		{"assert-interface-of-a-type-parameter.txtar", "tpiface", "cell.Get"},
 		{"assert-local-interface-of-a-type-parameter.txtar", "tplocal", "holder.Extra"},
 		{"switch-on-an-operand-of-a-type-parameter.txtar", "tpswop", "item.Read"},
+		{"errors-as-value-in-a-generic.txtar", "tpasvalue", "failure.Resume"},
+		{"errors-as-type-value.txtar", "tpastypevalue", "failure.Resume"},
+		{"assert-slice-of-a-type-parameter.txtar", "tpslice", "item.Show"},
 	} {
 		t.Run(tc.archive, func(t *testing.T) {
 			t.Parallel()

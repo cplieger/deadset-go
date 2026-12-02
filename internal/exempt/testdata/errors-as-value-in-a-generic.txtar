@@ -1,0 +1,44 @@
+The program of the corpus fixture errors-as-taken-as-a-value-in-a-generic: the helper takes the
+errors function as a value, so every method of every type is retained.
+
+-- go.mod --
+module example.com/tpasvalue
+
+go 1.27.1
+-- main.go --
+// Command target resumes an error through errors.As taken as a value.
+package main
+
+import "errors"
+
+// failure is the error the program wraps.
+type failure struct{}
+
+// Error makes failure an error.
+func (failure) Error() string { return "failure" }
+
+// Resume is called only through the target errors.As fills.
+func (failure) Resume() int { return 7 }
+
+// counter is a type the program never converts to an interface.
+type counter struct{ n int }
+
+// count is called directly.
+func (c counter) count() int { return c.n }
+
+// Reset is never called.
+func (counter) Reset() counter { return counter{} }
+
+func find[T any](err error) (t T, ok bool) {
+	as := errors.As
+	ok = as(err, &t)
+	return t, ok
+}
+
+func main() {
+	var err error = failure{}
+	if r, ok := find[interface{ Resume() int }](err); ok {
+		println(r.Resume())
+	}
+	println(counter{n: 1}.count())
+}

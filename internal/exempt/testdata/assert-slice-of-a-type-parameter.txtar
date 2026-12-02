@@ -1,0 +1,30 @@
+A generic helper asserts []T, a type built from its type parameter that is no
+interface, so every method of every type is retained.
+
+-- go.mod --
+module example.com/tpslice
+
+go 1.27.1
+-- main.go --
+// Command tpslice reads the first element of a slice.
+package main
+
+type shower interface{ Show() int }
+
+type item struct{ n int }
+
+func (i item) Show() int { return i.n }
+
+type counter struct{ n int }
+
+func (c counter) count() int { return c.n }
+
+func (counter) Reset() counter { return counter{} }
+
+func first[T any](x any) T { return x.([]T)[0] }
+
+func main() {
+	var x any = []shower{item{n: 2}}
+	println(first[shower](x).Show())
+	println(counter{n: 1}.count())
+}
