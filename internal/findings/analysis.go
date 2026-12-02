@@ -48,16 +48,15 @@ type pass struct {
 	// leftOutImported every one it imports directly ([load.Result.LeftOut]).
 	leftOutReached, leftOutImported map[string]bool
 
-	deprecated  map[inventory.SymbolID]bool
-	enumerated  map[inventory.SymbolID]string
-	literals    map[string][]literalSite
-	constTypes  map[inventory.SymbolID]inventory.SymbolID
-	twins       *twins
-	carriers    map[inventory.SymbolID][]carrier // [readCarriers]
-	rootReached map[inventory.SymbolID]bool      // [pass.readRootReach]
-	satisfying  map[inventory.SymbolID]bool      // [pass.readSatisfying]
-	cascades    *cascades
-	artifacts   *artifactFacts
+	deprecated map[inventory.SymbolID]bool
+	enumerated map[inventory.SymbolID]string
+	literals   map[string][]literalSite
+	constTypes map[inventory.SymbolID]inventory.SymbolID
+	twins      *twins
+	carriers   map[inventory.SymbolID][]carrier // [readCarriers]
+	satisfying map[inventory.SymbolID]bool      // [pass.readSatisfying]
+	cascades   *cascades
+	artifacts  *artifactFacts
 
 	// seenLiterals is every literal site [readLiterals] kept, so a file two
 	// configurations compile counts its literals once.
@@ -89,9 +88,10 @@ type pass struct {
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
 
-	// rootWalkStopped is every configuration whose walk from the configured roots
-	// passed rootWalkBudget ([pass.readRootReach]).
-	rootWalkStopped inventory.ConfigSet
+	// openConsumers marks a run whose configuration names a configured root of
+	// this analyzer's scheme ([configuresRoots]): the narrowing kinds' findings are
+	// withheld as a hold withholds one ([pass.rootWithheld]).
+	openConsumers bool
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read
@@ -151,7 +151,6 @@ func newPass(in *Input) (*pass, error) {
 	a.fixed = make(map[inventory.SymbolID]bool)
 	a.twins = newTwins()
 	a.carriers = make(map[inventory.SymbolID][]carrier)
-	a.rootReached = make(map[inventory.SymbolID]bool)
 	a.satisfying = make(map[inventory.SymbolID]bool)
 	a.interfaces = newInterfaceFacts(a)
 	if err := each(in.Per, a.readDeclarations); err != nil {
@@ -168,6 +167,7 @@ func newPass(in *Input) (*pass, error) {
 		a.counted = writesAndReads(a)
 		a.writeOnly = writeOnlySubjects(a)
 	}
+	a.openConsumers = configuresRoots(in.Config)
 	a.skipped = make(map[inventory.SymbolID]bool)
 	for i := range in.TypeErrorSkips {
 		for _, id := range in.TypeErrorSkips[i].Declarations {
@@ -197,9 +197,8 @@ func newPass(in *Input) (*pass, error) {
 // readDeclarations reads what one configuration's declarations say: deprecation
 // markers, enumerated types, name literals and constant types, interfaces and
 // satisfaction assertions, methods an outside interface fixes, platform twins, and
-// each type's carriers and implementors and what the configured roots reach for the
-// narrowing kinds.
-func (in *pass) readDeclarations(config int, one *Configured) error {
+// each type's carriers and implementors for the narrowing kinds.
+func (in *pass) readDeclarations(_ int, one *Configured) error {
 	files := sourcesOf(one)
 	for _, typed := range files {
 		markDeprecated(typed.file, typed.one.Resolve, in.deprecated)
@@ -210,7 +209,6 @@ func (in *pass) readDeclarations(config int, one *Configured) error {
 	readFixed(one, in.fixed)
 	in.twins.read(one, files)
 	readCarriers(one, in.carriers)
-	in.readRootReach(config, one)
 	in.readSatisfying(one)
 	return nil
 }

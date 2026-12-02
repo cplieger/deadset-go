@@ -1,16 +1,18 @@
 package findings
 
 import (
-	"cmp"
 	"go/types"
 	"slices"
+	"strings"
 
+	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
 	"github.com/cplieger/deadset-go/v2/internal/liveness"
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/roots"
 	"github.com/cplieger/deadset-go/v2/internal/scope"
+	"github.com/cplieger/deadset-go/v2/internal/suppress"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -55,9 +57,7 @@ type narrowing struct {
 // interface the target uses as a type, a method an outside interface fixes
 // ([readFixed]), and a root a driver finds by its exported name ([driverNamed]). A
 // declared cross-language edge is a reference from outside, and its narrowing
-// finding becomes the edge's pending evaluation. A configured root is a reference
-// from outside too ([configuredRoot]), and so is every declaration its values reach
-// ([pass.readRootReach]).
+// finding becomes the edge's pending evaluation.
 func newNarrowing(in *pass) *narrowing {
 	n := &narrowing{
 		in:           in,
@@ -77,19 +77,14 @@ func newNarrowing(in *pass) *narrowing {
 	for id := range in.writeOnly {
 		n.unnarrowable[id] = true
 	}
+	for i := range in.Merged.Roots {
+		if root := &in.Merged.Roots[i]; driverNamed(root.Kind) {
+			n.unnarrowable[root.ID] = true
+		}
+	}
 	for i := range in.Merged.References {
 		n.widen(&in.Merged.References[i])
 	}
-	for i := range in.Merged.Roots {
-		root := &in.Merged.Roots[i]
-		if driverNamed(root.Kind) {
-			n.unnarrowable[root.ID] = true
-		}
-		if configuredRoot(root.Kind) {
-			n.reach[root.ID] = scopeOutside
-		}
-	}
-	n.widenRootReached()
 	n.exposed = exposureOf(in.carriers, n.reach)
 	for id := range in.satisfying {
 		n.unnarrowable[id] = true
@@ -97,26 +92,22 @@ func newNarrowing(in *pass) *narrowing {
 	return n
 }
 
-// widenRootReached widens to outside the module every declaration the configured
-// roots' values reach ([pass.readRootReach]). Where a walk stopped on its budget, the
-// narrowing findings about a declaration its configuration declares are withheld
-// ([pass.unfinished]).
-func (n *narrowing) widenRootReached() {
-	for id := range n.in.rootReached {
-		n.reach[id] = scopeOutside
-	}
+// configuresRoots reports whether the configuration names an entry of roots.patterns
+// in this analyzer's scheme, a pattern or an exact reference.
+func configuresRoots(c *config.Config) bool {
+	return c != nil && slices.ContainsFunc(c.Roots.Patterns, func(entry string) bool {
+		return strings.HasPrefix(entry, suppress.OwnScheme)
+	})
 }
 
-// unfinished reports whether a finding of a narrowing kind is about a declaration a
-// configuration declares whose walk from the configured roots stopped on its budget:
-// what that walk would have reached is unknown, so the finding is withheld, as a hold
-// withholds one, and a record naming it is dormant ([pass.decide]).
-func (in *pass) unfinished(found *Finding) bool {
-	if in.rootWalkStopped == 0 || (found.Code != vocab.UnnecessaryExport && found.Code != vocab.UnnecessaryExposure) {
-		return false
-	}
-	symbol := in.symbols[cmp.Or(found.id, found.decl)]
-	return symbol != nil && symbol.Configs&in.rootWalkStopped != 0
+// rootWithheld reports whether a configured root withholds one finding: a finding of
+// a narrowing kind, in a run whose configuration roots anything ([configuresRoots]).
+// A configured root states that code outside the analysis uses the target in ways
+// the run does not see, so the consumer set is open, and narrowing advice needs a
+// closed one; the finding is withheld as a hold withholds one, so a record naming it
+// is dormant rather than stale.
+func (in *pass) rootWithheld(found *Finding) bool {
+	return in.openConsumers && (found.Code == vocab.UnnecessaryExport || found.Code == vocab.UnnecessaryExposure)
 }
 
 // driverNamed reports whether a root of kind is one a driver finds by its exported
@@ -125,13 +116,6 @@ func (in *pass) unfinished(found *Finding) bool {
 // methods, and go-fuzz's entry points.
 func driverNamed(kind roots.RootKind) bool {
 	return kind == roots.RootTest || kind == roots.RootFuzz
-}
-
-// configuredRoot reports whether a root of kind is an entry of roots.patterns, which
-// names a declaration code outside the analysis uses: the maintainer roots what no
-// reference of the run shows, so it reaches outside the module.
-func configuredRoot(kind roots.RootKind) bool {
-	return kind == roots.RootConfigured || kind == roots.RootPattern
 }
 
 // widen folds one reference into the spread of the declaration it names.
@@ -400,15 +384,6 @@ func (k *carrierKeys) typeName(object *types.TypeName) {
 // fields keys owner to each exported field of st, and of each struct with no name
 // such a field holds, and each type a field names to that field.
 func (k *carrierKeys) fields(owner *types.TypeName, st *types.Struct) {
-	k.fieldsOnce(owner, st, make(map[*types.Struct]bool))
-}
-
-// fieldsOnce is [carrierKeys.fields] over each struct with no name once per owner.
-func (k *carrierKeys) fieldsOnce(owner *types.TypeName, st *types.Struct, seen map[*types.Struct]bool) {
-	if seen[st] {
-		return
-	}
-	seen[st] = true
 	for field := range st.Fields() {
 		if !field.Exported() {
 			continue
@@ -416,7 +391,7 @@ func (k *carrierKeys) fieldsOnce(owner *types.TypeName, st *types.Struct, seen m
 		k.add(owner, field, false)
 		k.names(field, false, field.Type())
 		if inner, unnamed := types.Unalias(field.Type()).(*types.Struct); unnamed {
-			k.fieldsOnce(owner, inner, seen)
+			k.fields(owner, inner)
 		}
 	}
 }
@@ -446,18 +421,15 @@ func exposureOf(carriers map[inventory.SymbolID][]carrier, reach map[inventory.S
 // typeNamesIn adds to held every type of the package at path that t spells, through
 // any composite type, a signature's parameters and results, a type argument and the
 // exported members of a struct or an interface with no name: an unexported member is
-// out of reach of code outside the package. It walks each type once, so a type that
-// two parts of t name costs one walk.
+// out of reach of code outside the package.
 func typeNamesIn(held map[*types.TypeName]bool, path string, t types.Type) {
-	(&typeNameWalk{held: held, path: path, seen: make(map[types.Type]bool)}).walk(t)
+	(&typeNameWalk{held: held, path: path}).walk(t)
 }
 
 // typeNameWalk is one [typeNamesIn] walk.
 type typeNameWalk struct {
-	held   map[*types.TypeName]bool
-	seen   map[types.Type]bool
-	path   string
-	visits int // every type walk descended into, for a test
+	held map[*types.TypeName]bool
+	path string
 }
 
 func (w *typeNameWalk) keep(name *types.TypeName) {
@@ -467,11 +439,6 @@ func (w *typeNameWalk) keep(name *types.TypeName) {
 }
 
 func (w *typeNameWalk) walk(t types.Type) {
-	if w.seen[t] {
-		return
-	}
-	w.seen[t] = true
-	w.visits++
 	switch t := t.(type) {
 	case *types.Alias:
 		w.keep(t.Obj())

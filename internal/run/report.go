@@ -35,7 +35,6 @@ func (f *Findings) Report(self *Self) (*report.Report, error) {
 		return nil, err
 	}
 	notes = append(notes, f.unreadNotes()...)
-	notes = append(notes, f.unfinishedNotes()...)
 	for i := range notes {
 		notes[i].Path = findings.ReportedPath(notes[i].Path)
 	}

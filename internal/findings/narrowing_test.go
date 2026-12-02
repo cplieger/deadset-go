@@ -1,7 +1,6 @@
 package findings
 
 import (
-	"cmp"
 	"go/token"
 	"maps"
 	"slices"
@@ -502,7 +501,6 @@ func TestNarrowingLeavesADeclarationReferencedFromOutsideTheModuleAlone(t *testi
 		from     inventory.SymbolID
 		consumer string
 		build    load.Build
-		root     roots.RootKind
 		want     map[string]string
 	}{
 		{
@@ -525,20 +523,6 @@ func TestNarrowingLeavesADeclarationReferencedFromOutsideTheModuleAlone(t *testi
 			from: subject.ID,
 			want: map[string]string{ref: visibilityFile},
 		},
-		{
-			// A configured root names a declaration code outside the analysis
-			// uses, so it stands for a reference from outside the module.
-			name: "a_reference_of_the_declaring_file_to_a_configured_root",
-			from: subject.ID,
-			root: roots.RootConfigured,
-			want: map[string]string{},
-		},
-		{
-			name: "a_reference_of_the_declaring_file_to_a_pattern_root",
-			from: subject.ID,
-			root: roots.RootPattern,
-			want: map[string]string{},
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -552,7 +536,7 @@ func TestNarrowingLeavesADeclarationReferencedFromOutsideTheModuleAlone(t *testi
 					Pos:      token.Position{Filename: file, Line: 4, Column: 9},
 					Kind:     facts.RefCall,
 				}},
-				Roots: []roots.Root{{ID: subject.ID, Kind: cmp.Or(tc.root, roots.RootPublishedAPI)}},
+				Roots: []roots.Root{{ID: subject.ID, Kind: roots.RootPublishedAPI}},
 			}, map[string]string{pkgPath: "catalog"}, Consumers{Complete: true})
 
 			exported, err := unnecessaryExport(mustPass(t, in))

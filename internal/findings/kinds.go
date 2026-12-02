@@ -224,9 +224,9 @@ type Finding struct {
 	// names a part, and reference counting inside the body decided it.
 	local bool
 
-	// unfinished marks a finding withheld because the walk from the configured roots
-	// stopped in a configuration declaring its declaration ([pass.unfinished]).
-	unfinished bool
+	// byRoot marks a narrowing finding a configured root withholds
+	// ([pass.rootWithheld]).
+	byRoot bool
 }
 
 // shape is the shape of one finding's subject, a local declaration being shaped
@@ -424,17 +424,8 @@ type Result struct {
 	Withheld    []Finding
 	Evaluations []evaluation
 	Stale       []report.StaleSuppression
-
-	// Unfinished is every configuration, by its place in the matrix, whose walk
-	// from the configured roots stopped on its budget, so the narrowing kinds
-	// withheld their findings about a declaration it declares ([pass.unfinished]),
-	// and Held each such finding as a baseline row records it, which a baseline
-	// write keeps where the document holds it.
-	Unfinished []int
-	Held       []core.Recorded
-
-	InEffect int
-	Reasons  int
+	InEffect    int
+	Reasons     int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
@@ -514,15 +505,6 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	result.Findings, result.Evaluations = in.evaluate(kept)
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
-	result.Unfinished = in.rootWalkStopped.Indexes()
-	for i := range skipped {
-		if found := &skipped[i]; found.unfinished {
-			written := found.Document()
-			if core.Recordable(&written) {
-				result.Held = append(result.Held, core.Recorded{Code: written.Code, Symbol: written.Symbol.Ref, Path: written.Position.Path})
-			}
-		}
-	}
 	in.mint(&result)
 	return result, nil
 }
@@ -603,9 +585,9 @@ func (in *pass) phase(published []vocab.Kind, emitters map[vocab.Code]Emitter) (
 
 // runKind runs one kind's emitter and completes every draft it returned, in the order
 // the emitter returned them, dropping each that falls. A finding a type error skips,
-// or one an unfinished walk of the configured roots withholds ([pass.unfinished]), is
-// returned apart: only the record naming it reads it ([pass.decide]); no cap,
-// severity or confidence dial, or report does.
+// or one a configured root withholds ([pass.rootWithheld]), is returned apart: only
+// the record naming it reads it ([pass.decide]); no cap, severity or confidence
+// dial, or report does.
 func (in *pass) runKind(emit Emitter, row *vocab.Kind, reported map[string]string) (completed, skipped []Finding, err error) {
 	produced, err := emit(in)
 	if err != nil {
@@ -624,8 +606,8 @@ func (in *pass) runKind(emit Emitter, row *vocab.Kind, reported map[string]strin
 			skipped = append(skipped, found)
 			continue
 		}
-		if in.unfinished(&found) {
-			found.unfinished = true
+		if in.rootWithheld(&found) {
+			found.byRoot = true
 			skipped = append(skipped, found)
 			continue
 		}

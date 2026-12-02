@@ -13,9 +13,9 @@ import (
 // decide is the suppression ledger over the findings the run would produce were no
 // record there (suppression.md "Staleness"): a finding carrying a liveness relation
 // is read from the pass over the sweep with every mark withdrawn, any other from
-// this pass before any record withholds it. A finding a type error skips, or one an
-// unfinished walk of the configured roots withholds, is read only as withheld, so a
-// record naming it alone is dormant. It returns the ledger and
+// this pass before any record withholds it. A finding a type error skips, or one a
+// configured root withholds, is read only as withheld, so a record naming it alone
+// is dormant. It returns the ledger and
 // the findings it decided against.
 func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter) (*core.Ledger, []core.Finding, error) {
 	if len(in.Marks) == 0 {
@@ -65,8 +65,8 @@ func (in *pass) withholding(one *Finding, skipped bool, least vocab.Class) core.
 	switch {
 	case !skipped:
 		return in.dialed.withholding(one, least)
-	case one.unfinished:
-		return core.WithheldByUnfinishedWalk
+	case one.byRoot:
+		return core.WithheldByConfiguredRoot
 	default:
 		return core.WithheldByTypeError
 	}

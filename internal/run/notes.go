@@ -119,21 +119,6 @@ func (l *Loaded) droppedNotes() []report.Note {
 	return notes
 }
 
-// unfinishedNotes is one narrowing-incomplete note per configuration whose walk from
-// the configured roots stopped on its budget ([findings.Result.Unfinished]).
-func (f *Findings) unfinishedNotes() []report.Note {
-	notes := make([]report.Note, 0, len(f.Result.Unfinished))
-	for _, i := range f.Result.Unfinished {
-		notes = append(notes, report.Note{
-			Kind: report.NoteKindNarrowingIncomplete,
-			Path: ".",
-			Message: "configuration " + f.Configurations[i].ID + " stopped its walk from the configured roots at its bound, " +
-				"so no DS1501 or DS1502 finding about a declaration it declares is reported, and a record naming one is dormant",
-		})
-	}
-	return notes
-}
-
 // unreadNotes is one unread-entry note per entry of the tree the run could not
 // read, named where its directory resolves ([load.Topology.Rel]), saying what
 // follows: code the load could not read may use any export of the target, and an
