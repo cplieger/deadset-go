@@ -1,0 +1,26 @@
+One command executing, inside a generic function, a template that prints a value
+of a generic type whose String method returns a type parameter constrained to
+~int, so no instantiation implements fmt.Stringer and the engine prints the
+value's fields.
+
+-- go.mod --
+module example.com/opentemplate
+
+go 1.27.1
+-- main.go --
+package main
+
+import (
+	"os"
+	"text/template"
+)
+
+type num[T ~int] struct{ v int }
+
+func (n num[T]) String() T { return T(n.v) }
+
+var page = template.Must(template.New("n").Parse("{{.}}"))
+
+func show[T ~int](n num[T]) { _ = page.Execute(os.Stdout, n) }
+
+func main() { show(num[int]{v: 1}) }

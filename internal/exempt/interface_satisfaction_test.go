@@ -229,6 +229,29 @@ func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testin
 	}
 }
 
+// A literal of a type parameter's type stores into the map type its constraint's
+// type set holds however the constraint spells it: through an embedded named
+// constraint, an alias, a named map type, an interface element of a union or a
+// method element, so the intersection drops none of them.
+func TestInterfaceSatisfactionRetainsWhatAConstraintIntersectionPermits(t *testing.T) {
+	t.Parallel()
+	const archive = "conversion-constraint-intersection.txtar"
+	in := inputOf(t, archive, Options{})
+	got := make(map[string]bool)
+	for _, e := range retainedBy(t, in, archive) {
+		for i := range in.Symbols {
+			if in.Symbols[i].ID == e.ID {
+				got[in.Symbols[i].Ref] = true
+			}
+		}
+	}
+	for _, typeName := range []string{"viaNamed", "viaAlias", "viaNamedTerm", "viaUnionElement", "viaMethodElement"} {
+		if ref := "go://example.com/intersection#" + typeName + ".Count"; !got[ref] {
+			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its literal's store", archive, ref)
+		}
+	}
+}
+
 func TestInterfaceSatisfactionRetainsStrictlyLessThanTheConservativeRule(t *testing.T) {
 	t.Parallel()
 	in := inputOf(t, "unconverted-implementation.txtar", Options{})

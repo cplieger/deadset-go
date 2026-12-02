@@ -434,6 +434,33 @@ func TestFormatVerbContractRecordsNoCallOfAnOpenResultString(t *testing.T) {
 	}
 }
 
+// A typed template that prints a value whose String method returns a type
+// parameter records no call of that method at its print walk, with the class that
+// retains every printer disabled: the walk reads the field fmt prints instead.
+// The execution's by-name retention of printing methods is a separate record.
+func TestATypedTemplateRecordsNoCallOfAnOpenResultString(t *testing.T) {
+	t.Parallel()
+	const archive = "template-typed-open-result.txtar"
+	shared := analysisOf(t, archive, Options{Disabled: []vocab.Exemption{vocab.FormatVerbContract}})
+	union, err := shared.compute(t, false)
+	if err != nil {
+		t.Fatalf("Compute(%s) error: %v", archive, err)
+	}
+	refs := make(map[inventory.SymbolID]string)
+	for _, s := range shared.inventory(t) {
+		refs[s.ID] = s.Ref
+	}
+	var got []string
+	for _, e := range union {
+		if strings.HasPrefix(e.Detail, "formatted by {{") {
+			got = append(got, refs[e.ID])
+		}
+	}
+	if want := []string{"go://example.com/opentemplate#num.v"}; !slices.Equal(got, want) {
+		t.Errorf("the print walk over %s with %s disabled recorded %v, want %v", archive, vocab.FormatVerbContract, got, want)
+	}
+}
+
 // fixtureLine is the line of one section of an archive that starts with prefix.
 func fixtureLine(t *testing.T, archive, section, prefix string) int {
 	t.Helper()
