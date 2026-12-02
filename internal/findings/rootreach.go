@@ -53,6 +53,8 @@ func (in *pass) readRootReach(config int, one *Configured) {
 // configuration converts to that interface ([rootWalk.valued]), and where it reaches
 // a reflect.Type or a reflect.Value, every type the configuration hands to the
 // reflect package or names as reflect.TypeFor's type argument ([rootWalk.reflected]).
+// Where such a type is or holds a type parameter, the concrete type is unknown, and
+// the walk reaches every exported declaration of the target ([rootWalk.unknown]).
 type rootWalk struct {
 	one     *Configured
 	reached map[inventory.SymbolID]bool
@@ -63,11 +65,13 @@ type rootWalk struct {
 	target map[string]bool
 	leads  map[string]bool
 
-	// converted is the configuration's conversion sites, read on the first
-	// interface the walk reaches as a value's type once readSites is set, and
-	// valuedSeen every interface it read them for; reflectSeen is set once the
-	// reflect package's types are reached.
+	// converted is the configuration's conversion sites, and parameters those whose
+	// value's type is a type parameter, read on the first interface the walk reaches
+	// as a value's type once readSites is set, and valuedSeen every interface it read
+	// them for; reflectSeen is set once the reflect package's types are reached, and
+	// everything once the walk reached every exported declaration ([rootWalk.unknown]).
 	converted  []facts.Conversion
+	parameters []facts.Conversion
 	valuedSeen []types.Type
 
 	// constraint counts the constraints being walked: a type a constraint names is
@@ -77,6 +81,7 @@ type rootWalk struct {
 	stopped     bool // the walk passed rootWalkBudget
 	readSites   bool
 	reflectSeen bool
+	everything  bool
 }
 
 // reflectPath is the import path of the reflect package.
@@ -424,9 +429,85 @@ func (w *rootWalk) valued(iface types.Type) {
 			return
 		}
 		if types.Identical(site.Interface, iface) {
-			w.walk(site.From)
+			w.converts(site.From)
 		}
 	}
+	for _, site := range w.parameters {
+		if types.Identical(site.Interface, iface) {
+			w.unknown()
+			return
+		}
+	}
+}
+
+// converts reaches the concrete type a site converts, or every exported declaration
+// of the target where the type holds a type parameter: the concrete type is then the
+// type argument of an instantiation the site does not name ([rootWalk.unknown]).
+func (w *rootWalk) converts(from types.Type) {
+	if holdsTypeParam(from) {
+		w.unknown()
+		return
+	}
+	w.walk(from)
+}
+
+// unknown reaches, once, every exported package-level declaration of the
+// configuration's target and what its type names: a value the walk cannot follow to
+// its concrete type may be of any of them.
+func (w *rootWalk) unknown() {
+	if w.everything {
+		return
+	}
+	w.everything = true
+	for p := range w.one.Facts.Typed() {
+		scope := p.Types.Scope()
+		for _, name := range scope.Names() {
+			if w.stopped {
+				return
+			}
+			if object := scope.Lookup(name); object.Exported() {
+				w.root(object)
+			}
+		}
+	}
+}
+
+// holdsTypeParam reports whether t is or spells a type parameter, through a
+// composite, a signature, a struct's fields and an instance's type arguments.
+func holdsTypeParam(t types.Type) bool {
+	return slices.ContainsFunc(partsOf(t), func(part types.Type) bool {
+		_, isParam := part.(*types.TypeParam)
+		return isParam || part != t && holdsTypeParam(part)
+	})
+}
+
+// partsOf is t itself and the types t spells directly: a composite's element and
+// key, a signature's parameter and result types, a struct's field types, and the
+// type arguments of an instance and an alias's right-hand side.
+func partsOf(t types.Type) []types.Type {
+	parts := []types.Type{t}
+	switch t := t.(type) {
+	case *types.Named:
+		parts = slices.AppendSeq(parts, t.TypeArgs().Types())
+	case *types.Alias:
+		parts = append(slices.AppendSeq(parts, t.TypeArgs().Types()), t.Rhs())
+	case interface{ Elem() types.Type }:
+		parts = append(parts, t.Elem())
+	case *types.Signature:
+		parts = append(parts, t.Params(), t.Results())
+	case *types.Tuple:
+		for v := range t.Variables() {
+			parts = append(parts, v.Type())
+		}
+	case *types.Struct:
+		for field := range t.Fields() {
+			parts = append(parts, field.Type())
+		}
+	}
+	if m, isMap := t.(*types.Map); isMap {
+		parts = append(parts, m.Key())
+	}
+	return parts
 }
 
 // reflected reaches, once, every type the configuration hands to a function of the
@@ -440,28 +521,43 @@ func (w *rootWalk) reflected() {
 	w.reflectSeen = true
 	for _, site := range w.sites() {
 		if site.Callee != nil && site.Callee.Path() == reflectPath {
-			w.walk(site.From)
+			w.converts(site.From)
 		}
 	}
+	if slices.ContainsFunc(w.parameters, func(site facts.Conversion) bool {
+		return site.Callee != nil && site.Callee.Path() == reflectPath
+	}) {
+		w.unknown()
+		return
+	}
 	for p := range w.one.Facts.Typed() {
-		if p.TypesInfo == nil {
-			continue
+		if p.TypesInfo != nil {
+			w.typeForArguments(p.TypesInfo)
 		}
-		for id, instance := range p.TypesInfo.Instances {
-			fn, isFunc := p.TypesInfo.Uses[id].(*types.Func)
-			if isFunc && fn.Pkg() != nil && fn.Pkg().Path() == reflectPath && fn.Name() == "TypeFor" {
-				w.list(instance.TypeArgs)
+	}
+}
+
+// typeForArguments reaches the type argument of every instance of reflect.TypeFor
+// one package's type information records.
+func (w *rootWalk) typeForArguments(info *types.Info) {
+	for id, instance := range info.Instances {
+		fn, isFunc := info.Uses[id].(*types.Func)
+		if isFunc && fn.Pkg() != nil && fn.Pkg().Path() == reflectPath && fn.Name() == "TypeFor" {
+			for arg := range instance.TypeArgs.Types() {
+				w.converts(arg)
 			}
 		}
 	}
 }
 
-// sites is the configuration's conversion sites, read once.
+// sites is the configuration's conversion sites, read once with the sites whose
+// value's type is a type parameter.
 func (w *rootWalk) sites() []facts.Conversion {
 	if !w.readSites {
 		w.readSites = true
 		if w.one.Result != nil {
 			w.converted = facts.Conversions(w.one.Resolve.Positions(), w.one.Result.Packages)
+			w.parameters = facts.ParameterConversions(w.one.Resolve.Positions(), w.one.Result.Packages)
 		}
 	}
 	return w.converted

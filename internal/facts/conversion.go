@@ -54,6 +54,20 @@ func Conversions(at *inventory.Positions, pkgs []*packages.Package) []Conversion
 	return s.sites
 }
 
+// ParameterConversions returns every site of one loaded configuration's packages
+// where a value whose type is a type parameter reaches a position typed as an
+// interface, which [Conversions] leaves out: the concrete types such a value carries
+// are the instantiations' type arguments, which the site does not name.
+func ParameterConversions(at *inventory.Positions, pkgs []*packages.Package) []Conversion {
+	s := &conversionScan{at: at, parameters: true}
+	for p, f := range inventory.Sources(pkgs, at.Fset) {
+		s.info = p.TypesInfo
+		s.walk(f)
+	}
+	slices.SortFunc(s.sites, s.bySite)
+	return s.sites
+}
+
 // conversionsIn returns the conversion sites one declaration's syntax holds,
 // under the type information of the package compiling it, in syntax order.
 func conversionsIn(info *types.Info, decl ast.Node) []Conversion {
@@ -72,6 +86,10 @@ type conversionScan struct {
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
 	assertions []assertion
 	holder     token.Pos
+
+	// parameters keeps, instead of the sites [concrete] admits, those whose value's
+	// type is a type parameter ([ParameterConversions]).
+	parameters bool
 }
 
 // walk visits one file a top-level declaration, or a specification of a group, at
@@ -484,7 +502,10 @@ func (s *conversionScan) record(dst types.Type, value ast.Expr) {
 // method set is its own.
 func (s *conversionScan) keep(dst, from types.Type, pos token.Pos) {
 	iface := interfaceOf(dst)
-	if iface == nil || !concrete(from) {
+	if iface == nil {
+		return
+	}
+	if _, isParam := from.(*types.TypeParam); isParam != s.parameters || !isParam && !concrete(from) {
 		return
 	}
 	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee})
@@ -533,7 +554,7 @@ func spell(dst types.Type) string {
 // its constraint requires, through which the generic body calls them.
 func (s *conversionScan) instance(id *ast.Ident) {
 	inst, ok := s.info.Instances[id]
-	if !ok {
+	if !ok || s.parameters {
 		return
 	}
 	var params *types.TypeParamList

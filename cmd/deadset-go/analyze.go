@@ -331,7 +331,10 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 // keptRows is recorded with every row of this analyzer's scheme the baseline at
 // path holds that records a finding an unfinished walk of the configured roots
 // withholds (held): the run cannot tell whether the finding is still there, so the
-// row stays. A document it cannot read keeps nothing, and [writeBaseline] refuses it.
+// row stays. Each kept row goes right after the row the document holds before it
+// that recorded holds too, first where there is none, so a rewrite whose findings did
+// not change writes the rows in the order the document holds them. A document it
+// cannot read keeps nothing, and [writeBaseline] refuses it.
 func keptRows(path string, recorded, held []core.Recorded) []core.Recorded {
 	if len(held) == 0 {
 		return recorded
@@ -340,17 +343,24 @@ func keptRows(path string, recorded, held []core.Recorded) []core.Recorded {
 	if err != nil {
 		return recorded
 	}
+	kept := slices.Clone(recorded)
+	at := 0 // where the next kept row goes: after the last document row kept holds
 	for i := range rows {
 		row := &rows[i]
 		if row.Path == nil || !strings.HasPrefix(row.Symbol, suppress.OwnScheme) {
 			continue
 		}
-		kept := core.Recorded{Code: row.Code, Symbol: row.Symbol, Path: *row.Path}
-		if slices.Contains(held, kept) && !slices.Contains(recorded, kept) {
-			recorded = append(recorded, kept)
+		one := core.Recorded{Code: row.Code, Symbol: row.Symbol, Path: *row.Path}
+		if j := slices.Index(kept, one); j >= 0 {
+			at = j + 1
+			continue
+		}
+		if slices.Contains(held, one) {
+			kept = slices.Insert(kept, at, one)
+			at++
 		}
 	}
-	return recorded
+	return kept
 }
 
 // writeBaseline writes the baseline document at path: the rows this write recorded
