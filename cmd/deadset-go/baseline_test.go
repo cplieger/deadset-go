@@ -94,7 +94,10 @@ func runBaselineVector(t *testing.T, dir string) {
 		}
 	}
 	provenance := core.Provenance{Analyzer: envelope.Analyzer.Name, Version: envelope.Analyzer.Version}
-	err := writeBaseline(t.Context(), target, rows, provenance, false)
+	kept, err := heldRows(target, false)
+	if err == nil {
+		err = writeBaseline(t.Context(), target, rows, provenance, &kept)
+	}
 	written, readErr := os.ReadFile(target)
 	if readErr != nil {
 		t.Fatalf("read the baseline %s: %v", target, readErr)
@@ -481,6 +484,33 @@ func TestARootedBaselineWriteKeepsEveryNarrowingRow(t *testing.T) {
 	for i := range unreferenced.Findings {
 		if ref := unreferenced.Findings[i].Symbol.Ref; ref == "go://example.com/app#Wide" || ref == "go://example.com/app#inner" {
 			t.Errorf("with Wide uncalled the run reports %s %s, want it live through the kept DS1501 row", unreferenced.Findings[i].Code, ref)
+		}
+	}
+}
+
+// A rooted write's rounds read the narrowing rows it keeps, so a declaration only a
+// kept row keeps live records no row either: with Wide uncalled from the start, the
+// write keeps the four rows and records nothing for Wide or inner, and the document
+// read back reports no stale row and neither of them.
+func TestARootedBaselineWritesRoundsReadTheRowsItKeeps(t *testing.T) {
+	t.Parallel()
+	dir, baseline := rootedBaselineModule(t, "")
+	runAnalyze(t, dir, "--baseline-write="+baseline)
+
+	body, err := os.ReadFile(baseline)
+	if err != nil {
+		t.Fatalf("read the baseline %s: %v", baseline, err)
+	}
+	if written := baselineVectorRows(t, baseline, body); len(written) != 4 {
+		t.Errorf("the rooted write over an uncalled Wide wrote %+v, want the four rows it held and none for Wide or inner", written)
+	}
+	envelope := envelopeAt(t, runAnalyze(t, dir).reportPath)
+	if len(envelope.StaleSuppressions) != 0 {
+		t.Errorf("the read-back reports the stale rows %+v, want none", envelope.StaleSuppressions)
+	}
+	for i := range envelope.Findings {
+		if ref := envelope.Findings[i].Symbol.Ref; ref == "go://example.com/app#Wide" || ref == "go://example.com/app#inner" {
+			t.Errorf("the read-back reports %s %s, want it live through the kept DS1501 row", envelope.Findings[i].Code, ref)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/edges"
 	"github.com/cplieger/deadset-go/v2/internal/load"
+	core "github.com/cplieger/deadset-spec/v8/suppress"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -295,6 +296,35 @@ func TestTheRootHoldIsPerLanguage(t *testing.T) {
 			if rooted := len(tc.stale) == 1; rooted != (len(result.Dormant) == 4) {
 				t.Errorf("under roots %v: %d dormant records %+v, want the four go:// narrowing records dormant exactly when Go is rooted",
 					tc.patterns, len(result.Dormant), result.Dormant)
+			}
+		})
+	}
+}
+
+// A dormant record names what holds it: the configured root for a code the root
+// holds, else the withholding of the finding it names, whether that finding is about
+// the declaration it bound or carries its reference at another declaration, else
+// the severity of its code.
+func TestADormantRecordNamesWhatHoldsIt(t *testing.T) {
+	t.Parallel()
+	const ref = "go://example.com/app#Assert"
+	would := []core.Finding{{Code: vocab.UnusedExported, Ref: ref, Decl: "elsewhere", Withheld: core.WithheldByMinConfidence}}
+	for _, tc := range []struct {
+		name   string
+		rooted bool
+		record core.Record
+		want   core.Withholding
+	}{
+		{name: "a_held_code", rooted: true, record: core.Record{Code: vocab.UnnecessaryExport, Symbol: ref, Bound: "bound"}, want: core.WithheldByConfiguredRoot},
+		{name: "a_finding_carrying_its_reference", record: core.Record{Code: vocab.UnusedExported, Symbol: ref, Bound: "bound"}, want: core.WithheldByMinConfidence},
+		{name: "a_finding_about_its_declaration", record: core.Record{Code: vocab.UnusedExported, Symbol: "go://example.com/app#Other", Bound: "elsewhere"}, want: core.WithheldByMinConfidence},
+		{name: "no_finding", record: core.Record{Code: vocab.UnusedUnexported, Symbol: ref, Bound: "bound"}, want: core.WithheldBySeverity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			in := &pass{openConsumers: tc.rooted}
+			if got := in.dormantBy(&tc.record, would); got != tc.want {
+				t.Errorf("dormantBy(%+v) = %q, want %q", tc.record, got, tc.want)
 			}
 		})
 	}

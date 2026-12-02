@@ -11,11 +11,13 @@ import (
 // the sweep, each reading back the rows recorded so far, the directives and the
 // ignore file read as on every run. The rounds share p, which no suppression record
 // changes. A pending finding lives in an edge evaluation rather than in the
-// findings, so it records no row.
-func BaselineRows(ctx context.Context, p *Prepared, self *Self) ([]core.Recorded, error) {
+// findings, so it records no row. Every round also reads kept, the rows the write
+// keeps as the document holds them, so a declaration only a kept row keeps live
+// records no row of its own.
+func BaselineRows(ctx context.Context, p *Prepared, self *Self, kept []core.Entry) ([]core.Recorded, error) {
 	provenance := Provenance(self)
 	return core.Fixpoint(func(read []core.Recorded) (recorded, stale []core.Recorded, err error) {
-		swept, err := p.sweep(&round{rows: read, provenance: provenance})
+		swept, err := p.sweep(&round{rows: read, kept: kept, provenance: provenance})
 		if err != nil {
 			return nil, nil, err
 		}

@@ -193,13 +193,16 @@ func (in *pass) dormant(ledger *core.Ledger, would []core.Finding) []DormantReco
 
 // dormantBy is what holds one dormant record: a configured root where it holds the
 // record's code as a whole, else the withholding of a finding of the record's code
-// about the declaration it bound, else the severity its code is set to.
+// about the declaration it bound or carrying the reference it names, else the
+// severity its code is set to.
 func (in *pass) dormantBy(record *core.Record, would []core.Finding) core.Withholding {
 	if in.holdsCode(record.Code) {
 		return core.WithheldByConfiguredRoot
 	}
 	for i := range would {
-		if found := &would[i]; record.Bound != "" && found.Decl == record.Bound && found.Code == record.Code && found.Withheld != "" {
+		found := &would[i]
+		names := record.Bound != "" && found.Decl == record.Bound || found.Ref == record.Symbol
+		if names && found.Code == record.Code && found.Withheld != "" {
 			return found.Withheld
 		}
 	}

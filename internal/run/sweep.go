@@ -38,6 +38,10 @@ func (p *Prepared) Sweep() (*Swept, error) { return p.sweep(nil) }
 type round struct {
 	provenance core.Provenance
 	rows       []core.Recorded
+
+	// kept is the rows the write keeps as the document holds them, which every
+	// round reads beside the rows recorded so far ([BaselineRows]).
+	kept []core.Entry
 }
 
 // sweep is [Prepared.Sweep] reading the round's rows, where given, in place of the
@@ -76,7 +80,7 @@ func (p *Prepared) suppressions(r *round) ([]core.Record, []core.Refusal, error)
 	if r != nil {
 		baseline = func(_ string, symbols []inventory.Symbol) ([]core.Record, []core.Refusal, error) {
 			var body bytes.Buffer
-			if err := core.WriteBaseline(&body, r.rows, r.provenance, nil); err != nil {
+			if err := core.WriteBaseline(&body, r.rows, r.provenance, r.kept); err != nil {
 				return nil, nil, err
 			}
 			return suppress.BaselineDocument(body.Bytes(), symbols)
