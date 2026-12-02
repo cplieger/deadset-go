@@ -106,8 +106,9 @@ func typedIn(info *types.Info, lit literalStruct) *types.Struct {
 }
 
 // shaped is every struct type literal the walked files write whose fields carry the
-// names, tags and embedding of st's in order, whatever their types: an assertion to
-// st, a type parameter's substitution included, compares identity with each.
+// names, the package of an unexported name, the tags, the embedding and the types of
+// st's in order, a field type built from a type parameter matching any: an assertion
+// to st, a type parameter's substitution included, succeeds on a value of each.
 func (l *literalStructs) shaped(st *types.Struct) []*types.Struct {
 	keys := slices.Sorted(maps.Keys(l.byKey))
 	var found []*types.Struct
@@ -121,19 +122,31 @@ func (l *literalStructs) shaped(st *types.Struct) []*types.Struct {
 	return found
 }
 
-// sameShape reports whether two struct types declare fields of the same names, tags
-// and embedding in the same order.
+// sameShape reports whether two struct types can be identical: fields of the same
+// names, each unexported one of the same package, tags, embedding and types in the
+// same order, a field type built from a type parameter matching any type, since an
+// instantiation may make it the other's.
 func sameShape(a, b *types.Struct) bool {
 	if a.NumFields() != b.NumFields() {
 		return false
 	}
 	for i := range a.NumFields() {
 		x, y := a.Field(i), b.Field(i)
-		if x.Name() != y.Name() || x.Embedded() != y.Embedded() || a.Tag(i) != b.Tag(i) {
+		if x.Id() != y.Id() || x.Embedded() != y.Embedded() || a.Tag(i) != b.Tag(i) || !sameFieldType(x.Type(), y.Type()) {
 			return false
 		}
 	}
 	return true
+}
+
+// sameFieldType reports whether two field types can be identical: either is built
+// from a type parameter, or both spell the same type with every package named by
+// its path, which identifies a type across the readings of one load.
+func sameFieldType(x, y types.Type) bool {
+	if holdsTypeParam(x) || holdsTypeParam(y) {
+		return true
+	}
+	return types.Identical(x, y) || types.TypeString(x, nil) == types.TypeString(y, nil)
 }
 
 // structsIn is every struct type literal one type is built of, through its pointer,

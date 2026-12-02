@@ -938,44 +938,48 @@ func TestAValueOfATypeParameterConvertedToAnInterfaceConvertsItsBindings(t *test
 	}
 }
 
-// A standard-library summary follows a generic type a factory instantiates with its
-// own type parameter, whose method a caller then calls on the factory's result, and a
-// method a generic type promotes from an embedded pointer.
+// A standard-library summary follows a generic type a factory names only in its
+// result, whose method a caller then calls on the factory's result, and a method a
+// generic type promotes from an embedded pointer, read from the source of each: an
+// asserting Read makes both assert, and a Read that asserts nothing makes neither.
 func TestAStandardLibrarySummaryFollowsInferredReceiversAndPromotedMethods(t *testing.T) {
 	t.Parallel()
-	const src = `package fakestd
-
-type caster[T any] struct{}
-
-func (caster[T]) Read(x any) T { return x.(T) }
-
-func New[T any]() caster[T] { return caster[T]{} }
-
-type Wrapper[T any] struct{ *caster[T] }
-`
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "fakestd.go", src, 0)
-	if err != nil {
-		t.Fatalf("Setup: parse: %v", err)
-	}
-	info := &types.Info{
-		Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
-		Types: make(map[ast.Expr]types.TypeAndValue), Instances: make(map[*ast.Ident]types.Instance),
-	}
-	pkg, err := new(types.Config).Check("fakestd", fset, []*ast.File{file}, info)
-	if err != nil {
-		t.Fatalf("Setup: check: %v", err)
-	}
-	source := &load.Source{Fset: fset, Info: info, Files: []*ast.File{file}, Complete: true}
-	std := stdAssertions{sources: (&load.Result{}).Sources(), known: make(map[string]bool)}
-	fn, _ := pkg.Scope().Lookup("New").(*types.Func)
-	if !std.asserts(fn, source) {
-		t.Errorf("stdAssertions.asserts(%s) = false, want true: New builds caster[T], whose Read asserts T", fn.FullName())
-	}
-	wrapper, _ := pkg.Scope().Lookup("Wrapper").Type().(*types.Named)
-	std.known["fakestd.caster.Read"] = true
-	if !std.typeAsserts(wrapper) {
-		t.Errorf("stdAssertions.typeAsserts(Wrapper) = false, want true: it promotes caster[T].Read")
+	for _, tc := range []struct {
+		name, read string
+		want       bool
+	}{
+		{"asserting", "func (caster[T]) Read(x any) T { return x.(T) }", true},
+		{"not asserting", "func (caster[T]) Read(x any) (v T) { return }", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package fakestd\n\ntype caster[T any] struct{}\n\n" + tc.read +
+				"\n\nfunc New[T any]() (v caster[T]) { return }\n\ntype Wrapper[T any] struct{ *caster[T] }\n"
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "fakestd.go", src, 0)
+			if err != nil {
+				t.Fatalf("Setup: parse: %v", err)
+			}
+			info := &types.Info{
+				Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object),
+				Types: make(map[ast.Expr]types.TypeAndValue), Instances: make(map[*ast.Ident]types.Instance),
+				Selections: make(map[*ast.SelectorExpr]*types.Selection),
+			}
+			pkg, err := new(types.Config).Check("fakestd", fset, []*ast.File{file}, info)
+			if err != nil {
+				t.Fatalf("Setup: check: %v", err)
+			}
+			source := &load.Source{Fset: fset, Info: info, Files: []*ast.File{file}, Complete: true}
+			std := stdAssertions{sources: (&load.Result{}).Sources(), known: make(map[string]bool)}
+			fn, _ := pkg.Scope().Lookup("New").(*types.Func)
+			if got := std.asserts(fn, source); got != tc.want {
+				t.Errorf("stdAssertions.asserts(%s) = %t, want %t: New names caster[T] in its result", fn.FullName(), got, tc.want)
+			}
+			wrapper, _ := pkg.Scope().Lookup("Wrapper").Type().(*types.Named)
+			if got := std.typeAsserts(wrapper, source); got != tc.want {
+				t.Errorf("stdAssertions.typeAsserts(Wrapper) = %t, want %t: it promotes caster[T].Read", got, tc.want)
+			}
+		})
 	}
 }
 

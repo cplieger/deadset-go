@@ -61,9 +61,10 @@ type Result struct {
 	// and the files excluded for cgo, which no unit lists.
 	loaded []*packages.Package
 
-	// UnreadPrograms holds every file of package main below the target's units that
-	// the load neither compiled nor checked whole as a program ([loader.namedPrograms]):
-	// a program a person can run whose code the run could not read.
+	// UnreadPrograms holds every Go file below the target's units that no
+	// configuration of the run compiled or checked whole as a program, and every
+	// entry there the run could not open ([loader.namedPrograms], [Matrix.All]):
+	// code a person can build or run that the run could not read.
 	UnreadPrograms []string
 
 	// Hidden holds every entry with a source file's name that every toolchain read
@@ -98,6 +99,10 @@ type Result struct {
 
 	// settlement is what the run's read set decides of LeftOut ([Matrix.All]).
 	settlement settlement
+
+	// gate is what this load read of the Go files below the units, which the run's
+	// gates together decide UnreadPrograms by ([Matrix.All]).
+	gate namedGate
 
 	// root is the target root the load names the files it checks whole by
 	// ([Result.Respell]).
@@ -370,6 +375,18 @@ func (c *Sources) loadedAs(pkg *types.Package) *packages.Package {
 	return c.byPath[pkg.Path()]
 }
 
+// Loaded is the package the load holds that pkg is, by its types and otherwise by
+// its path, so a second type check's own reading of a package names the package the
+// load read; nil where the load holds none.
+func (c *Sources) Loaded(pkg *types.Package) *types.Package {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p := c.loadedAs(pkg); p != nil {
+		return p.Types
+	}
+	return nil
+}
+
 // drop forgets every source c read, without waiting for a read in progress.
 func (c *Sources) drop() {
 	c.mu.Lock()
@@ -400,10 +417,11 @@ func readSource(names scope.Root, p *packages.Package) *Source {
 		return nil
 	}
 	info := &types.Info{
-		Defs:      make(map[*ast.Ident]types.Object),
-		Uses:      make(map[*ast.Ident]types.Object),
-		Types:     make(map[ast.Expr]types.TypeAndValue),
-		Instances: make(map[*ast.Ident]types.Instance),
+		Defs:       make(map[*ast.Ident]types.Object),
+		Uses:       make(map[*ast.Ident]types.Object),
+		Types:      make(map[ast.Expr]types.TypeAndValue),
+		Instances:  make(map[*ast.Ident]types.Instance),
+		Selections: make(map[*ast.SelectorExpr]*types.Selection),
 	}
 	conf := types.Config{Importer: importer{pkg: p}, Sizes: p.TypesSizes, Error: func(error) { complete = false }}
 	if p.Module != nil && p.Module.GoVersion != "" {

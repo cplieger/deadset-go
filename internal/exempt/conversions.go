@@ -12,15 +12,12 @@ func concrete(sites []facts.Conversion) []facts.Conversion {
 	return slices.DeleteFunc(slices.Clone(sites), func(c facts.Conversion) bool { return types.IsInterface(c.From) })
 }
 
-// conversionOptions binds what a value of a type parameter's type converts in the
-// program: the program's instantiations, the sources of the generics outside it, and
-// for an unknown binding a pointer to every defined type the target declares that is
-// no interface.
+// conversionOptions is what a value whose type holds a type parameter converts in
+// the program: a pointer to every defined type the target declares that is no
+// interface, read against the program's packages and the sources of the generics
+// outside it.
 func conversionOptions(in *Program) *facts.ConversionOptions {
-	options := &facts.ConversionOptions{
-		Instances: in.Facts.Instantiations(), Sources: in.sources,
-		Program: make(map[*types.Package]bool), Published: in.Options.PublishedAPI,
-	}
+	options := &facts.ConversionOptions{Sources: in.sources, Program: make(map[*types.Package]bool)}
 	for _, p := range in.Facts.Program() {
 		if p.Types != nil {
 			options.Program[p.Types] = true

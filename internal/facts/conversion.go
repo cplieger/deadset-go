@@ -35,9 +35,10 @@ type Conversion struct {
 
 	Site token.Pos
 
-	// Outside marks a site a generic a package outside the program declares converts
-	// at, inside its body, which the program's instantiation stands for: the value
-	// meets that package's own assertions whatever interface it is converted to.
+	// Outside marks a site of a value whose type holds a type parameter, written in
+	// the program or in the body of a generic outside it that the program's
+	// instantiation stands for ([conversionScan.boxedSites]): the value meets its
+	// callee's own assertions whatever interface it is converted to.
 	Outside bool
 }
 
@@ -48,8 +49,8 @@ type Conversion struct {
 // A type assertion takes a value out of an interface, so it is no site itself; a
 // concrete type whose value reaches the operand's interface and that implements the
 // asserted one reaches the asserted interface there ([conversionScan.asserted]). A
-// value of a type parameter's type converts each type the parameter stands for
-// ([conversionScan.boxedSites]), which options, when given, bind.
+// value whose type is or holds a type parameter converts every type the options name
+// ([conversionScan.boxedSites]), when options are given.
 func Conversions(at *inventory.Positions, pkgs []*packages.Package, options *ConversionOptions) []Conversion {
 	s := &conversionScan{at: at, options: options}
 	for p, f := range inventory.Sources(pkgs, at.Fset) {
@@ -80,10 +81,10 @@ type conversionScan struct {
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
 	assertions []assertion
 	options    *ConversionOptions
-	boxes      []boxed           // the values of a type parameter's type converted to an interface
+	boxes      []boxed           // the values whose type holds a type parameter converted to an interface
 	outside    []outsideInstance // the instantiations of generics outside the program
 	holder     token.Pos
-	collect    bool // keep boxes with no options, for a summary of an outside generic's body
+	collect    bool // keep boxes with no options, for the reading of an outside generic's body
 }
 
 // walk visits one file a top-level declaration, or a specification of a group, at
@@ -154,12 +155,12 @@ func (s *conversionScan) visit(n ast.Node) bool {
 		s.composite(n)
 	case *ast.SendStmt:
 		s.send(n)
+	case *ast.IndexExpr:
+		s.mapKey(n)
 	case *ast.RangeStmt:
 		s.rangeStmt(n)
-	case *ast.Ident:
-		s.instance(n)
-	case *ast.SelectorExpr:
-		s.selectedInstance(n)
+	case *ast.Ident, *ast.SelectorExpr:
+		s.instantiation(n)
 	case *ast.TypeAssertExpr:
 		if n.Type != nil {
 			s.assert(n.X, n.Type)
@@ -220,17 +221,87 @@ func (s *conversionScan) valueSpec(spec *ast.ValueSpec) {
 }
 
 // assign records an assignment into a variable, a field, an element or a
-// dereference of interface type. A short variable declaration gives its
-// destination the type of the value, so it converts nothing.
+// dereference of interface type. A short variable declaration gives a variable it
+// declares the type of the value, so that converts nothing, while a variable it
+// assigns again, already declared in the same scope, keeps its own type.
 func (s *conversionScan) assign(a *ast.AssignStmt) {
-	if a.Tok != token.ASSIGN {
+	switch a.Tok {
+	case token.ASSIGN:
+	case token.DEFINE:
+		if !slices.ContainsFunc(a.Lhs, s.redeclared) {
+			return
+		}
+	default:
 		return
 	}
 	declared := make([]types.Type, 0, len(a.Lhs))
 	for _, l := range a.Lhs {
+		if a.Tok == token.DEFINE && !s.redeclared(l) {
+			declared = append(declared, nil)
+			continue
+		}
 		declared = append(declared, s.typeOf(l))
 	}
 	s.into(declared, a.Rhs)
+}
+
+// redeclared reports whether one left-hand side of a short variable declaration is
+// a variable declared before it, which the declaration assigns rather than declares.
+func (s *conversionScan) redeclared(l ast.Expr) bool {
+	id, isIdent := l.(*ast.Ident)
+	if !isIdent || id.Name == "_" {
+		return false
+	}
+	_, used := s.info.Uses[id]
+	return used
+}
+
+// mapKey records a key used to index a map whose key type is an interface, which
+// converts the key whether the index reads or writes.
+func (s *conversionScan) mapKey(ix *ast.IndexExpr) {
+	if m, isMap := coreType(s.typeOf(ix.X)).(*types.Map); isMap {
+		s.record(m.Key(), ix.Index)
+	}
+}
+
+// coreType is the underlying type of t, and for a type parameter the one underlying
+// type every type its constraint admits shares, nil where they differ.
+func coreType(t types.Type) types.Type {
+	if t == nil {
+		return nil
+	}
+	param, isParam := types.Unalias(t).(*types.TypeParam)
+	if !isParam {
+		return t.Underlying()
+	}
+	iface, _ := param.Constraint().Underlying().(*types.Interface)
+	if iface == nil {
+		return nil
+	}
+	var core types.Type
+	for embedded := range iface.EmbeddedTypes() {
+		for _, under := range termUnderlyings(embedded) {
+			if core != nil && !types.Identical(core, under) {
+				return nil
+			}
+			core = under
+		}
+	}
+	return core
+}
+
+// termUnderlyings is the underlying type of each term one embedded element of a
+// constraint admits: each term of a union, or the element itself.
+func termUnderlyings(embedded types.Type) []types.Type {
+	union, isUnion := embedded.(*types.Union)
+	if !isUnion {
+		return []types.Type{embedded.Underlying()}
+	}
+	held := make([]types.Type, 0, union.Len())
+	for term := range union.Terms() {
+		held = append(held, term.Type().Underlying())
+	}
+	return held
 }
 
 // returnStmt records a value returned into a result of interface type.
@@ -454,9 +525,10 @@ func (s *conversionScan) fields(st *types.Struct, elts []ast.Expr) {
 	}
 }
 
-// send records a value sent into a channel of interface element type.
+// send records a value sent into a channel of interface element type, a channel
+// a type parameter's constraint fixes included.
 func (s *conversionScan) send(st *ast.SendStmt) {
-	if ch, ok := gotypes.Underlying(s.typeOf(st.Chan)).(*types.Chan); ok {
+	if ch, ok := coreType(s.typeOf(st.Chan)).(*types.Chan); ok {
 		s.record(ch.Elem(), st.Value)
 	}
 }
@@ -559,8 +631,8 @@ func (s *conversionScan) keep(dst, from types.Type, pos token.Pos) {
 	if iface == nil {
 		return
 	}
-	if param, pointer, isParam := boxedParam(from); isParam && (s.options != nil || s.collect) {
-		s.boxes = append(s.boxes, boxed{param: param, pointer: pointer, dst: dst, iface: iface, pos: pos, holder: s.holder, callee: s.callee})
+	if holdsTypeParam(from) && (s.options != nil || s.collect) {
+		s.boxes = append(s.boxes, boxed{dst: dst, iface: iface, pos: pos, holder: s.holder, callee: s.callee})
 		return
 	}
 	if !concrete(from) {
@@ -607,6 +679,17 @@ func spell(dst types.Type) string {
 	return types.TypeString(dst, func(p *types.Package) string { return p.Name() })
 }
 
+// instantiation records what one identifier or selector instantiates
+// ([conversionScan.instance], [conversionScan.selectedInstance]).
+func (s *conversionScan) instantiation(n ast.Node) {
+	switch n := n.(type) {
+	case *ast.Ident:
+		s.instance(n)
+	case *ast.SelectorExpr:
+		s.selectedInstance(n)
+	}
+}
+
 // selectedInstance records, as an instantiation, the instance of a generic type an
 // outside package declares whose method one selector names ([selectedGeneric]), held
 // where the selector is written, so a method of an instance the program reaches only
@@ -615,11 +698,11 @@ func (s *conversionScan) selectedInstance(sel *ast.SelectorExpr) {
 	if s.options == nil {
 		return
 	}
-	generic, args, selected := selectedGeneric(s.info, sel)
+	generic, selected := selectedGeneric(s.info, sel)
 	if !selected || s.options.Program[generic.Pkg()] {
 		return
 	}
-	s.outside = append(s.outside, outsideInstance{obj: generic, args: args, pos: sel.Sel.Pos(), holder: s.holder})
+	s.outside = append(s.outside, outsideInstance{obj: generic, pos: sel.Sel.Pos(), holder: s.holder})
 }
 
 // instance records the type arguments one instantiation passes to type
@@ -631,7 +714,7 @@ func (s *conversionScan) instance(id *ast.Ident) {
 		return
 	}
 	if obj := s.info.Uses[id]; s.options != nil && obj != nil && obj.Pkg() != nil && !s.options.Program[obj.Pkg()] && typeParamsOf(obj).Len() > 0 {
-		s.outside = append(s.outside, outsideInstance{obj: obj, args: inst.TypeArgs, pos: id.Pos(), holder: s.holder})
+		s.outside = append(s.outside, outsideInstance{obj: obj, pos: id.Pos(), holder: s.holder})
 	}
 	var params *types.TypeParamList
 	switch obj := s.info.Uses[id].(type) {

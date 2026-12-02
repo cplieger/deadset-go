@@ -137,8 +137,10 @@ func (in *Program) declarationAt(c *facts.Conversion, at token.Pos) (holder, ass
 // that answer the interface, the satisfaction assertion the site is, if it is one,
 // and the methods by which the type implements an interface the source of an outside
 // package asserts: the interface's own package, and for an argument the callee's. A
-// site an outside generic's body converts at ([facts.Conversion.Outside]) meets its
-// package's assertions even where the interface it converts to has no method.
+// site of a value whose type holds a type parameter ([facts.Conversion.Outside])
+// meets its callee's assertions even where the interface it converts to has no
+// method, and a generic type's origin converted there answers them by its methods'
+// names ([satisfactionScan.retainOutsideGeneric]).
 func (s *satisfactionScan) retain(in *Program, c *facts.Conversion, retained []Exemption) ([]Exemption, error) {
 	if !facts.Satisfies(c.From, c.To) {
 		return retained, nil
@@ -166,12 +168,16 @@ func (s *satisfactionScan) retain(in *Program, c *facts.Conversion, retained []E
 	for _, m := range methods {
 		retained = retainAnswer(in, &m, &held, retained)
 	}
-	if facts.Uninstantiated(c.From) {
-		return retained, nil
-	}
 	held.Detail = ""
 	for _, pkg := range s.outsidePackages(c) {
+		if facts.Uninstantiated(c.From) {
+			retained = s.retainOutsideGeneric(in, c, pkg, &held, retained)
+			continue
+		}
 		retained = s.retainOutside(in, c, pkg, methods, &held, retained)
+	}
+	if facts.Uninstantiated(c.From) {
+		return retained, nil
 	}
 	if types.Identical(c.To, errorInterface) && !types.IsInterface(c.From) {
 		retained = s.retainErrorAssertions(in, c, methods, &held, retained)
@@ -254,6 +260,30 @@ func (s *satisfactionScan) retainOutside(in *Program, c *facts.Conversion, pkg *
 			one := *held
 			one.ID, one.Detail = id, detail
 			retained = append(retained, one)
+		}
+	}
+	return retained
+}
+
+// retainOutsideGeneric appends, for a generic type's origin converted where its type
+// arguments are unknown, each method, and each embedded field it is promoted through,
+// by whose name and arity the origin answers an interface the source of one outside
+// package asserts ([facts.Satisfies]): an instantiation may implement it, and which
+// one the site converts is not known.
+func (s *satisfactionScan) retainOutsideGeneric(in *Program, c *facts.Conversion, pkg *types.Package, held *Exemption, retained []Exemption) []Exemption {
+	named, isNamed := definedType(c.From)
+	if !isNamed {
+		return retained
+	}
+	one := *held
+	one.Detail = "satisfies what " + pkg.Path() + " asserts through " + c.Name
+	readings := in.Facts.Readings()
+	for _, iface := range s.outside.assert.asserted(readings.Of(named.Obj().Pkg(), pkg)) {
+		if !facts.Satisfies(c.From, iface) {
+			continue
+		}
+		for _, m := range satisfying(c.From, iface) {
+			retained = retainAnswer(in, &m, &one, retained)
 		}
 	}
 	return retained

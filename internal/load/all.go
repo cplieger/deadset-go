@@ -34,6 +34,8 @@ type Matrix struct {
 	unread  map[dirID]bool
 	leftOut map[string][]LeftOutPackage
 	counted readFiles
+	// unreadPrograms is the run's [Result.UnreadPrograms], once settled.
+	unreadPrograms []string
 }
 
 // NewMatrix starts the loads of top.
@@ -53,9 +55,14 @@ func (m *Matrix) Load(ctx context.Context, c *Configuration) (Result, error) {
 	default:
 		r.LeftOut = r.settlement.leftOut(m.unread, m.counted)
 		r.settlement = settlement{}
+		r.UnreadPrograms = m.unreadPrograms
 	}
 	return r, err
 }
+
+// UnreadPrograms is the run's [Result.UnreadPrograms], which [Matrix.All] decided
+// once every configuration had loaded: a file one configuration compiles is read.
+func (m *Matrix) UnreadPrograms() []string { return m.unreadPrograms }
 
 // LeftOut is the [Result.LeftOut] of the configuration of id that [Matrix.All]
 // built, which the run's read set and counted set decided once every
@@ -80,6 +87,7 @@ func (m *Matrix) All(ctx context.Context, configurations []Configuration, built 
 	var dropped []Unbuilt
 	read, counted := newReadFiles(), newReadFiles()
 	var settled []settlement
+	var gates []namedGate
 	for i := range configurations {
 		c := &configurations[i]
 		r, err := load(ctx, m.top, c, m.trees)
@@ -97,6 +105,8 @@ func (m *Matrix) All(ctx context.Context, configurations []Configuration, built 
 			s.compiled, s.counted = readFiles{}, readFiles{}
 			settled = append(settled, s)
 			r.settlement = settlement{}
+			gates = append(gates, r.gate)
+			r.gate = namedGate{}
 			if err := built(&r); err != nil {
 				return nil, nil, err
 			}
@@ -107,6 +117,9 @@ func (m *Matrix) All(ctx context.Context, configurations []Configuration, built 
 		return nil, nil, droppedError(dropped)
 	}
 	m.settle(read, counted, kept, settled)
+	if len(gates) > 0 {
+		m.unreadPrograms = gates[0].settle(gates[1:])
+	}
 	return kept, dropped, nil
 }
 

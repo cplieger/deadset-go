@@ -21,12 +21,21 @@ import (
 // depth, read alike. A package whose source the load cannot read whole, or whose
 // origin it does not know, counts as one that does. Each instantiation decides what
 // such an assertion asserts, so any type may answer it with any of its methods.
-// A program a file of the target is run as on its own that the load never read
-// ([load.Result.UnreadPrograms]) counts as writing one, since nothing rules it out.
-// The answer names where the assertion stands.
+// Go code below the target that the run never read ([load.Result.UnreadPrograms]),
+// and a package of the program that does not type-check whole, count as writing one,
+// since nothing rules it out, as does a file left out for importing "C" that the
+// opaque-C check could not read either. The answer names where the assertion stands.
 func typeParamAssertionOf(in *Program) (string, bool) {
 	if len(in.Result.UnreadPrograms) > 0 {
-		return "the unread program " + in.Resolve.Positions().Relative(in.Result.UnreadPrograms[0]), true
+		return "the unread code " + in.Resolve.Positions().Relative(in.Result.UnreadPrograms[0]), true
+	}
+	if len(in.Result.ExcludedByCgo) > 0 {
+		return "the file " + in.Result.ExcludedByCgo[0] + ", which the run could not read past its import of C", true
+	}
+	for _, p := range in.Facts.Program() {
+		if len(p.Errors) > 0 || len(p.TypeErrors) > 0 {
+			return "the package " + p.PkgPath + ", which does not type-check whole", true
+		}
 	}
 	program, found := programAssertsTypeParam(in)
 	if found != nil {
@@ -237,21 +246,56 @@ func (s *stdAssertions) instantiated(info *types.Info, program map[*types.Packag
 	ids := slices.Collect(maps.Keys(info.Instances))
 	slices.SortFunc(ids, func(a, b *ast.Ident) int { return int(a.Pos() - b.Pos()) })
 	for _, id := range ids {
-		obj := info.Uses[id]
-		if obj == nil || obj.Pkg() == nil || program[obj.Pkg()] {
-			continue
+		if pkg, asserts := s.outsideAsserts(info.Uses[id], program); asserts {
+			return pkg, true
 		}
-		switch s.sources.Origin(obj.Pkg()) {
-		case load.ModuleOrigin:
-			continue
-		case load.UnknownOrigin:
-			return obj.Pkg(), true
-		}
-		if s.instanceAsserts(obj) {
-			return obj.Pkg(), true
+	}
+	selectors := slices.Collect(maps.Keys(info.Selections))
+	slices.SortFunc(selectors, func(a, b *ast.SelectorExpr) int { return int(a.Pos() - b.Pos()) })
+	for _, sel := range selectors {
+		if named, selected := selectedInstance(info.Selections[sel]); selected {
+			if pkg, asserts := s.outsideAsserts(named.Obj(), program); asserts {
+				return pkg, true
+			}
 		}
 	}
 	return nil, false
+}
+
+// outsideAsserts is the package of one generic outside the program, and whether it
+// asserts so: one of unknown origin does, one of a module is read as that module's
+// source elsewhere, and one of the standard library as [stdAssertions.instanceAsserts]
+// says.
+func (s *stdAssertions) outsideAsserts(obj types.Object, program map[*types.Package]bool) (*types.Package, bool) {
+	if obj == nil || obj.Pkg() == nil || program[obj.Pkg()] {
+		return nil, false
+	}
+	switch s.sources.Origin(obj.Pkg()) {
+	case load.ModuleOrigin:
+		return nil, false
+	case load.UnknownOrigin:
+		return obj.Pkg(), true
+	}
+	return obj.Pkg(), s.instanceAsserts(obj)
+}
+
+// selectedInstance is the instance of a generic type one method selection calls the
+// method on, through a pointer and the embedding that promotes it, so an instance a
+// constructor's result or a field holds, which no identifier instantiates, is read
+// too.
+func selectedInstance(selection *types.Selection) (*types.Named, bool) {
+	if selection == nil || selection.Kind() == types.FieldVal {
+		return nil, false
+	}
+	fn, isFunc := selection.Obj().(*types.Func)
+	if !isFunc || fn.Signature().Recv() == nil {
+		return nil, false
+	}
+	named, isNamed := definedType(fn.Signature().Recv().Type())
+	if !isNamed || named.Origin().TypeParams().Len() == 0 || types.IsInterface(named) {
+		return nil, false
+	}
+	return named, true
 }
 
 // instanceAsserts reports whether one instantiated generic of the standard library
@@ -263,7 +307,7 @@ func (s *stdAssertions) instanceAsserts(obj types.Object) bool {
 		return !answeredAtCall(obj) && s.asserts(obj, nil)
 	case *types.TypeName:
 		named, isNamed := types.Unalias(obj.Type()).(*types.Named)
-		return isNamed && s.typeAsserts(named)
+		return isNamed && s.typeAsserts(named, nil)
 	}
 	return false
 }
@@ -271,10 +315,10 @@ func (s *stdAssertions) instanceAsserts(obj types.Object) bool {
 // typeAsserts reports whether a method of one generic type's origin asserts so, one
 // it promotes from an embedded field included, its pointer's method set read so that
 // a method of either receiver counts.
-func (s *stdAssertions) typeAsserts(named *types.Named) bool {
+func (s *stdAssertions) typeAsserts(named *types.Named, within *load.Source) bool {
 	set := types.NewMethodSet(types.NewPointer(named.Origin()))
 	for sel := range set.Methods() {
-		if fn, isFunc := sel.Obj().(*types.Func); isFunc && fn.Pkg() != nil && s.asserts(fn.Origin(), nil) {
+		if fn, isFunc := sel.Obj().(*types.Func); isFunc && fn.Pkg() != nil && s.asserts(fn.Origin(), within) {
 			return true
 		}
 	}
@@ -295,9 +339,11 @@ func answeredAtCall(fn *types.Func) bool {
 }
 
 // asserts reports whether the body of one generic function of the standard library
-// writes such an assertion, or instantiates a generic function that does with a type
-// argument built from its own type parameters. A function whose source or body the
-// load does not hold whole counts as asserting, since nothing rules it out. within is the
+// writes such an assertion, or its signature or body instantiates a generic that does
+// with a type argument built from its own type parameters. A function whose source or
+// body the load does not hold whole counts as asserting, since nothing rules it out,
+// and so does one met again while its own answer is computed, so the answer never
+// depends on the order two functions that reach each other are read in. within is the
 // source reading the function's package was read in, when the caller holds it.
 func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	key := fn.Pkg().Path() + "." + fn.Name()
@@ -307,7 +353,7 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 	if held, known := s.known[key]; known {
 		return held
 	}
-	s.known[key] = false
+	s.known[key] = true
 	source := within
 	if source == nil || !readsPackage(source, fn.Pkg().Path()) {
 		read, ok := s.sources.Read(fn.Pkg())
@@ -317,29 +363,40 @@ func (s *stdAssertions) asserts(fn *types.Func, within *load.Source) bool {
 		}
 		source = read
 	}
-	body := funcBody(source, fn)
-	held := body == nil || assertsTypeParam(body, source.Info) || s.passesOn(body, source)
+	decl := funcDecl(source, fn)
+	held := decl == nil || assertsTypeParam(decl.Body, source.Info) || s.passesOn(decl, source)
 	s.known[key] = held
 	return held
 }
 
-// passesOn reports whether one generic body forwards to a generic that asserts so:
+// passesOn reports whether one generic declaration, its signature or its body,
+// forwards to a generic that asserts so:
 // a generic function it instantiates with a type argument built from a type
 // parameter, a method, by a call, a value or an expression, of a generic type it
 // instantiates so, and a generic type it instantiates so any method of which does,
 // the value it builds being one a caller may call the method on ([stdAssertions.typeAsserts]).
-func (s *stdAssertions) passesOn(body *ast.BlockStmt, source *load.Source) bool {
+func (s *stdAssertions) passesOn(decl *ast.FuncDecl, source *load.Source) bool {
 	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
+	inspect := func(n ast.Node) bool {
 		if id, isIdent := n.(*ast.Ident); isIdent && !found {
 			if callee, forwards := forwardedTo(source.Info, id); forwards {
 				found = s.asserts(callee, source)
 			} else if named, instantiates := openTypeInstance(source.Info, id); instantiates {
-				found = s.typeAsserts(named)
+				found = s.typeAsserts(named, source)
+			}
+		}
+		if sel, isSelector := n.(*ast.SelectorExpr); isSelector && !found {
+			if named, selected := selectedInstance(source.Info.Selections[sel]); selected && slices.ContainsFunc(slices.Collect(named.TypeArgs().Types()), openType) {
+				found = s.typeAsserts(named, source)
 			}
 		}
 		return !found
-	})
+	}
+	// The receiver names the method's own type, which is what is being answered.
+	ast.Inspect(decl.Type, inspect)
+	if !found {
+		ast.Inspect(decl.Body, inspect)
+	}
 	return found
 }
 
@@ -385,9 +442,10 @@ func readsPackage(source *load.Source, path string) bool {
 	return false
 }
 
-// funcBody is the body of the declaration of fn in a source reading of its package,
-// a method matched by its receiver's type name, and nil where the reading holds none.
-func funcBody(source *load.Source, fn *types.Func) *ast.BlockStmt {
+// funcDecl is the declaration of fn in a source reading of its package, a method
+// matched by its receiver's type name, and nil where the reading holds none with a
+// body.
+func funcDecl(source *load.Source, fn *types.Func) *ast.FuncDecl {
 	recv := ""
 	if r := fn.Signature().Recv(); r != nil {
 		recv = receiverName(r.Type())
@@ -395,7 +453,7 @@ func funcBody(source *load.Source, fn *types.Func) *ast.BlockStmt {
 	for _, f := range source.Files {
 		for _, decl := range f.Decls {
 			if d, isFunc := decl.(*ast.FuncDecl); isFunc && d.Name.Name == fn.Name() && d.Body != nil && declaredOn(source, d, recv) {
-				return d.Body
+				return d
 			}
 		}
 	}
@@ -440,7 +498,8 @@ func retainEveryMethod(in *Program, where string, retained []Exemption) ([]Exemp
 
 // declaredMembers is, each once, every method a defined type a package of the target
 // declares, an interface's included, generic ones included, and the members every
-// struct type the target's syntax writes contributes ([literalStructMembers]).
+// struct and interface type the target's syntax writes contributes
+// ([memberWalk.literalStructMembers]), an interface an alias names included.
 func declaredMembers(in *Program) []types.Object {
 	walk := memberWalk{seen: make(map[types.Type]bool), held: make(map[types.Object]bool)}
 	for _, p := range in.Facts.Packages() {
@@ -499,7 +558,8 @@ func (w *memberWalk) definedMethods(scope *types.Scope) {
 // defined type's own and a variable's, a result's or an alias's alike, its promotion
 // members ([memberWalk.structMembers]), and for one outside a type definition every
 // field too: a type assertion compares such a struct by identity, field names
-// included, with whatever struct type an instantiation names.
+// included, with whatever struct type an instantiation names. For every interface
+// type the files write it keeps the methods it declares.
 func (w *memberWalk) literalStructMembers(p *packages.Package, files []*ast.File) {
 	if p.TypesInfo == nil {
 		return
@@ -507,11 +567,25 @@ func (w *memberWalk) literalStructMembers(p *packages.Package, files []*ast.File
 	for _, f := range files {
 		defined := definedStructs(f)
 		ast.Inspect(f, func(n ast.Node) bool {
-			if node, isStruct := n.(*ast.StructType); isStruct {
+			switch node := n.(type) {
+			case *ast.StructType:
 				w.writtenStructMembers(p.TypesInfo, node, defined[node])
+			case *ast.InterfaceType:
+				w.writtenInterfaceMethods(p.TypesInfo, node)
 			}
 			return true
 		})
+	}
+}
+
+// writtenInterfaceMethods keeps every method one interface type the syntax writes
+// declares, an alias's, an embedded literal's or an anonymous one's alike, which an
+// instantiation can test for through any interface embedding it.
+func (w *memberWalk) writtenInterfaceMethods(info *types.Info, node *ast.InterfaceType) {
+	if iface, typed := info.TypeOf(node).(*types.Interface); typed {
+		for m := range iface.ExplicitMethods() {
+			w.add(m)
+		}
 	}
 }
 

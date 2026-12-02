@@ -121,6 +121,7 @@ func (l *loads) settle() {
 		l.outlines[i].leftOut = left
 		if one := l.held[i]; one != nil {
 			one.Result.LeftOut = left
+			one.Result.UnreadPrograms = l.matrix.UnreadPrograms()
 		}
 	}
 }

@@ -10,222 +10,267 @@ import (
 )
 
 // ConversionOptions are what [Conversions] reads beyond the syntax to make a site of
-// a value of a type parameter's type converted to an interface, which converts each
-// type argument the parameter stands for there.
+// a value whose type is or holds a type parameter converted to an interface: such a
+// value may be of any type, so every type of Types counts as converted there.
 type ConversionOptions struct {
-	// Instances are the program's instantiations, which bind the type parameters.
-	Instances *Instantiations
-
 	// Sources reads a generic declared outside the program, whose body may convert
-	// a value of its type parameter's type to an interface.
+	// such a value to an interface.
 	Sources *load.Sources
 
 	// Program is the program's packages, the target's and every loaded consumer's.
 	Program map[*types.Package]bool
 
-	// Types is every type a value of an unknown binding may be: a pointer to each
-	// defined type that is no interface the target declares, whose method set holds
-	// the type's own.
+	// Types is every type such a value may be: a pointer to each defined type that is
+	// no interface the target declares, whose method set holds the type's own, a
+	// generic type's origin included.
 	Types []types.Type
-
-	// Published states that the target is a library, whose exported generics an
-	// outside program instantiates as it likes.
-	Published bool
 }
 
-// boxed is one conversion of a value of a type parameter's type, or of a pointer to
-// one, to an interface, written in the program.
+// boxed is one conversion of a value whose type is or holds a type parameter to an
+// interface, written in the program or in the body of a generic outside it.
 type boxed struct {
-	param   *types.TypeParam
-	dst     types.Type
-	iface   *types.Interface
-	callee  *types.Package
-	pos     token.Pos
-	holder  token.Pos
-	pointer bool
-	outside bool // converted in an outside generic's body, at the program's instantiation
-}
-
-// boxedParam is the type parameter a value of type t is, or points to, and false for
-// any other type.
-func boxedParam(t types.Type) (param *types.TypeParam, pointer, ok bool) {
-	t = types.Unalias(t)
-	if p, isPointer := t.(*types.Pointer); isPointer {
-		param, ok = types.Unalias(p.Elem()).(*types.TypeParam)
-		return param, true, ok
-	}
-	param, ok = t.(*types.TypeParam)
-	return param, false, ok
-}
-
-// outsideInstance is one instantiation, written in the program, of a generic a
-// package outside the program declares.
-type outsideInstance struct {
-	obj    types.Object
-	args   *types.TypeList
+	dst    types.Type
+	iface  *types.Interface
+	callee *types.Package
 	pos    token.Pos
 	holder token.Pos
 }
 
-// boxedSites appends, for each conversion of a value of a type parameter's type the
-// program writes and each instantiation of an outside generic whose body writes one
-// ([boxSummaries]), a site converting each type the parameter stands for to the
-// interface, held by the declaration holding the conversion or the instantiation. An
-// outside generic's site names its package as the callee, whose source's assertions
-// the value then meets.
-// Where a binding is unknown ([Instantiations.Bound]), each of the options' types is
-// converted there, so the value's type is never left out.
+// holdsTypeParam reports whether t is a type parameter or is built from one.
+func holdsTypeParam(t types.Type) bool {
+	return t != nil && len(TypeParamsIn(t)) > 0
+}
+
+// outsideInstance is one instantiation, written in the program, of a generic a
+// package outside the program declares, or one method selection on an instance of
+// such a generic type.
+type outsideInstance struct {
+	obj    types.Object
+	pos    token.Pos
+	holder token.Pos
+}
+
+// boxedSites appends, for each such conversion the program writes, a site converting
+// every type of the options to the interface, held by the declaration holding the
+// conversion. For each generic outside the program that the program instantiates, it
+// does the same for every such conversion the generic's body writes, or the body of
+// any generic outside the program it reaches ([bodyReach]), at the instantiation and
+// held by the declaration holding it, the package whose body converts being the
+// callee whose source's assertions the value meets, as is an argument's callee. No
+// binding is derived: whatever an instantiation binds the parameter to, it is one of
+// the types converted.
 func (s *conversionScan) boxedSites() {
 	if s.options == nil {
 		return
 	}
 	seen := make(map[string]bool)
 	for i := range s.boxes {
-		b := &s.boxes[i]
-		bound, known := s.options.Instances.Bound(b.param, s.options.Published)
-		s.keepBound(b, bound, known, b.pointer, b.dst, b.iface, seen)
+		s.everyType(&s.boxes[i], seen)
 	}
-	summaries := boxSummaries{sources: s.options.Sources, held: make(map[string][]boxEntry)}
+	reach := bodyReach{sources: s.options.Sources, program: s.options.Program, nodes: make(map[reachKey]*reachNode), roots: make(map[reachKey][]bodyBox)}
 	for i := range s.outside {
 		o := &s.outside[i]
-		params := typeParamsOf(o.obj)
-		for _, entry := range summaries.of(o.obj) {
-			if entry.index >= o.args.Len() || entry.index >= params.Len() {
-				continue
+		for _, box := range reach.boxes(o.obj) {
+			b := boxed{dst: box.dst, iface: interfaceOf(box.dst), callee: box.pkg, pos: o.pos, holder: o.holder}
+			s.everyType(&b, seen)
+			if box.callee != nil && box.callee != box.pkg && !s.options.Program[box.callee] {
+				b.callee = box.callee
+				s.everyType(&b, seen)
 			}
-			dst := closedDestination(entry.dst, params, o.args)
-			b := &boxed{dst: dst, iface: interfaceOf(dst), pos: o.pos, holder: o.holder, callee: o.obj.Pkg(), outside: true}
-			if b.iface == nil {
-				continue
-			}
-			bound, known, pointer := s.argumentBound(o.args.At(entry.index), entry.pointer)
-			s.keepBound(b, bound, known, pointer, dst, b.iface, seen)
 		}
 	}
 }
 
-// argumentBound is the types one type argument of an outside generic stands for: the
-// argument itself, the bindings of the program's type parameter it is, and false
-// where those are unknown or it is built from a type parameter some other way.
-func (s *conversionScan) argumentBound(arg types.Type, pointer bool) (bound []types.Type, known, isPointer bool) {
-	if len(TypeParamsIn(arg)) == 0 {
-		return []types.Type{arg}, true, pointer
+// everyType adds the sites one conversion makes: every type of the options converted
+// to its interface, once per interface, callee and holder.
+func (s *conversionScan) everyType(b *boxed, seen map[string]bool) {
+	if b.iface == nil {
+		return
 	}
-	param, wrapped, isParam := boxedParam(arg)
-	if !isParam || (wrapped && pointer) {
-		return nil, false, pointer
+	callee := ""
+	if b.callee != nil {
+		callee = b.callee.Path()
 	}
-	bound, known = s.options.Instances.Bound(param, s.options.Published)
-	return bound, known, pointer || wrapped
-}
-
-// keepBound adds the sites one conversion makes for the types its parameter stands
-// for, or for every type of the options where those are unknown, each once per
-// holder and interface where unknown.
-func (s *conversionScan) keepBound(b *boxed, bound []types.Type, known, pointer bool, dst types.Type, iface *types.Interface, seen map[string]bool) {
-	if !known {
-		key := spell(dst) + "\x00" + strconv.Itoa(int(b.holder))
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		bound, pointer = s.options.Types, false
+	key := spell(b.dst) + "\x00" + callee + "\x00" + strconv.Itoa(int(b.holder))
+	if seen[key] {
+		return
 	}
-	for _, t := range bound {
-		if pointer {
-			t = types.NewPointer(t)
-		}
-		if !concrete(t) {
-			continue
-		}
-		s.sites = append(s.sites, Conversion{From: t, Interface: dst, To: iface, Name: spell(dst), Site: b.pos, Callee: b.callee, Outside: b.outside})
+	seen[key] = true
+	name := spell(b.dst)
+	for _, t := range s.options.Types {
+		s.sites = append(s.sites, Conversion{From: t, Interface: b.dst, To: b.iface, Name: name, Site: b.pos, Callee: b.callee, Outside: true})
 		s.holders = append(s.holders, b.holder)
 	}
 }
 
-// closedDestination is the interface type an outside generic converts to, with its
-// type parameters replaced by an instantiation's arguments, and the empty interface
-// where that leaves a type parameter behind, which every value reaches.
-func closedDestination(dst types.Type, params *types.TypeParamList, args *types.TypeList) types.Type {
-	if len(TypeParamsIn(dst)) == 0 {
-		return dst
-	}
-	if closed := substituted(dst, params, args); len(TypeParamsIn(closed)) == 0 {
-		return closed
-	}
-	return types.NewInterfaceType(nil, nil).Complete()
+// bodyBox is one conversion a generic body outside the program writes of a value
+// whose type holds a type parameter: the interface, the empty one where the
+// interface itself holds a type parameter, the package whose body converts, and the
+// callee where the value is an argument.
+type bodyBox struct {
+	dst    types.Type
+	pkg    *types.Package
+	callee *types.Package
 }
 
-// boxEntry is one type parameter, by its index among the generic's, a value of whose
-// type, or of a pointer to which, the generic's body converts to an interface.
-type boxEntry struct {
-	dst     types.Type
-	index   int
-	pointer bool
+// reachKey names one generic function or type outside the program by the package
+// the load holds, its receiver's type name and its name.
+type reachKey struct {
+	pkg  *types.Package
+	recv string
+	name string
 }
 
-// boxSummaries answers, for a generic declared outside the program, which of its type
-// parameters its body converts to an interface, directly or through a generic it
-// instantiates with one of them, each generic's answer computed once from its
-// package's source ([load.Sources.Read]). A generic whose source the load cannot read,
-// and one met again while its own answer is being computed, as two generics that
-// instantiate each other are, count as converting each of their type parameters to
-// the empty interface, so the answer never depends on which is read first.
-type boxSummaries struct {
+// reachNode is what one generic's own declarations write: the conversions, and the
+// generics outside the program they instantiate or select a method of.
+type reachNode struct {
+	boxes []bodyBox
+	next  []reachTarget
+}
+
+// reachTarget is one generic a declaration reaches, with the package the reaching
+// code's own package is held as.
+type reachTarget struct {
+	obj    types.Object
+	within *types.Package
+}
+
+// bodyReach answers, for a generic outside the program, every conversion of a value
+// whose type holds a type parameter that its declarations write, or those of any
+// generic outside the program they reach, at any depth: a generic it instantiates, a
+// generic type a method of which it selects on an instance reached by inference
+// included, and a generic type its signature names. Each generic's own declarations
+// are read once from its package's source ([load.Sources.Read]); one whose source the
+// load cannot read whole converts a value of every type to the empty interface.
+type bodyReach struct {
 	sources *load.Sources
-	held    map[string][]boxEntry
-	reading map[string]bool // the generics whose answer is being computed
+	program map[*types.Package]bool
+	nodes   map[reachKey]*reachNode
+	roots   map[reachKey][]bodyBox
 }
 
-// of is the entries of one generic function or type.
-func (b *boxSummaries) of(obj types.Object) []boxEntry {
-	key := genericKey(obj)
-	if held, known := b.held[key]; known {
+// key names obj, read within the package within where obj is one of a reading of it.
+func (r *bodyReach) key(obj types.Object, within *types.Package) (reachKey, bool) {
+	pkg := obj.Pkg()
+	if pkg == nil {
+		return reachKey{}, false
+	}
+	switch {
+	case within != nil && pkg.Path() == within.Path():
+		pkg = within
+	case r.sources != nil:
+		if loaded := r.sources.Loaded(pkg); loaded != nil {
+			pkg = loaded
+		}
+	}
+	if r.program[pkg] {
+		return reachKey{}, false
+	}
+	recv := ""
+	if fn, isFunc := obj.(*types.Func); isFunc && fn.Signature().Recv() != nil {
+		recv = receiverTypeName(fn.Signature().Recv().Type())
+	}
+	return reachKey{pkg: pkg, recv: recv, name: obj.Name()}, true
+}
+
+// boxes is every conversion the generic obj reaches, each once.
+func (r *bodyReach) boxes(obj types.Object) []bodyBox {
+	root, outside := r.key(obj, nil)
+	if !outside {
+		return nil
+	}
+	if held, known := r.roots[root]; known {
 		return held
 	}
-	params := typeParamsOf(obj)
-	if b.reading[key] {
-		return everyParam(params)
+	seen := map[reachKey]bool{root: true}
+	held := make(map[bodyBox]bool)
+	var found []bodyBox
+	queue := []reachTarget{{obj: obj}}
+	keys := []reachKey{root}
+	for len(queue) > 0 {
+		target, key := queue[0], keys[0]
+		queue, keys = queue[1:], keys[1:]
+		node := r.node(key, target.obj)
+		for _, box := range node.boxes {
+			if !held[box] {
+				held[box] = true
+				found = append(found, box)
+			}
+		}
+		for _, next := range node.next {
+			if k, out := r.key(next.obj, next.within); out && !seen[k] {
+				seen[k] = true
+				queue = append(queue, next)
+				keys = append(keys, k)
+			}
+		}
 	}
-	source, read := b.sources.Read(obj.Pkg())
-	if !read || !source.Complete {
-		all := everyParam(params)
-		b.held[key] = all
-		return all
-	}
-	if b.reading == nil {
-		b.reading = make(map[string]bool)
-	}
-	b.reading[key] = true
-	var found []boxEntry
-	for _, decl := range genericBodies(source, obj) {
-		found = append(found, b.bodyEntries(source, decl)...)
-	}
-	delete(b.reading, key)
-	b.held[key] = found
+	r.roots[root] = found
 	return found
 }
 
-// everyParam is the entries of a generic that converts each of its type parameters
-// to the empty interface.
-func everyParam(params *types.TypeParamList) []boxEntry {
-	all := make([]boxEntry, 0, params.Len())
-	for i := range params.Len() {
-		all = append(all, boxEntry{index: i, dst: types.NewInterfaceType(nil, nil).Complete()})
+// node reads what the declarations of the generic obj, named key, write, once.
+func (r *bodyReach) node(key reachKey, obj types.Object) *reachNode {
+	if held, known := r.nodes[key]; known {
+		return held
 	}
-	return all
+	node := &reachNode{}
+	r.nodes[key] = node
+	var source *load.Source
+	read := false
+	if r.sources != nil {
+		source, read = r.sources.Read(key.pkg)
+	}
+	if !read || !source.Complete {
+		node.boxes = []bodyBox{{dst: types.NewInterfaceType(nil, nil).Complete(), pkg: key.pkg}}
+		return node
+	}
+	for _, body := range genericBodies(source, obj) {
+		r.declaration(node, source, body, key.pkg)
+	}
+	return node
 }
 
-// genericKey names one generic function, method or type by its package, its
-// receiver's type and its name.
-func genericKey(obj types.Object) string {
-	key := obj.Pkg().Path() + "." + obj.Name()
-	if fn, isFunc := obj.(*types.Func); isFunc {
-		if recv := fn.Signature().Recv(); recv != nil {
-			key = obj.Pkg().Path() + "." + receiverTypeName(recv.Type()) + "." + obj.Name()
+// declaration adds what one declaration of a generic writes to its node: each
+// conversion of a value whose type holds a type parameter, and each generic its
+// signature or its body instantiates or selects a method of.
+func (r *bodyReach) declaration(node *reachNode, source *load.Source, body genericBody, pkg *types.Package) {
+	scan := &conversionScan{info: source.Info, collect: true}
+	ast.Inspect(body.decl, scan.visit)
+	for _, b := range scan.boxes {
+		dst := b.dst
+		if holdsTypeParam(dst) {
+			dst = types.NewInterfaceType(nil, nil).Complete()
+		}
+		callee := b.callee
+		if callee != nil && callee.Path() == pkg.Path() {
+			callee = pkg
+		}
+		node.boxes = append(node.boxes, bodyBox{dst: dst, pkg: pkg, callee: callee})
+	}
+	ast.Inspect(body.decl, func(n ast.Node) bool {
+		if generic, reaches := reachedGeneric(source.Info, n); reaches {
+			node.next = append(node.next, reachTarget{obj: generic, within: pkg})
+		}
+		return true
+	})
+}
+
+// reachedGeneric is the generic one node of a declaration reaches: the generic type
+// whose method a selector names ([selectedGeneric]), and the generic an identifier
+// instantiates.
+func reachedGeneric(info *types.Info, n ast.Node) (types.Object, bool) {
+	switch n := n.(type) {
+	case *ast.SelectorExpr:
+		return selectedGeneric(info, n)
+	case *ast.Ident:
+		if _, instantiated := info.Instances[n]; instantiated {
+			if obj := info.Uses[n]; obj != nil && typeParamsOf(obj).Len() > 0 {
+				return obj, true
+			}
 		}
 	}
-	return key
+	return nil, false
 }
 
 // receiverTypeName is the name of the defined type a receiver of type t is, or points to.
@@ -239,11 +284,9 @@ func receiverTypeName(t types.Type) string {
 	return ""
 }
 
-// genericBody is one declaration a generic's code stands in, and the type parameters
-// its body names in the generic's order: a function's own, a method's receiver's.
+// genericBody is one declaration a generic's code stands in.
 type genericBody struct {
-	decl   *ast.FuncDecl
-	params *types.TypeParamList
+	decl *ast.FuncDecl
 }
 
 // genericBodies is the declaration of a generic function, or every method of a
@@ -264,9 +307,9 @@ func genericBodies(source *load.Source, obj types.Object) []genericBody {
 			sig := declared.Signature()
 			switch {
 			case isType && sig.Recv() != nil && receiverTypeName(sig.Recv().Type()) == obj.Name():
-				found = append(found, genericBody{decl: decl, params: sig.RecvTypeParams()})
+				found = append(found, genericBody{decl: decl})
 			case !isType && decl.Name.Name == obj.Name() && sameReceiver(sig, obj):
-				found = append(found, genericBody{decl: decl, params: sig.TypeParams()})
+				found = append(found, genericBody{decl: decl})
 			}
 		}
 	}
@@ -288,86 +331,29 @@ func sameReceiver(sig *types.Signature, obj types.Object) bool {
 	return got == want
 }
 
-// bodyEntries is what one generic body converts: each value of its type parameter's
-// type it converts to an interface, and what each generic it instantiates with one of
-// its type parameters converts in turn.
-func (b *boxSummaries) bodyEntries(source *load.Source, body genericBody) []boxEntry {
-	index := make(map[*types.TypeParam]int)
-	for i := range body.params.Len() {
-		index[body.params.At(i)] = i
-	}
-	scan := &conversionScan{info: source.Info, collect: true}
-	ast.Inspect(body.decl, scan.visit)
-	var found []boxEntry
-	for _, boxed := range scan.boxes {
-		if i, own := index[boxed.param]; own {
-			found = append(found, boxEntry{index: i, pointer: boxed.pointer, dst: boxed.dst})
-		}
-	}
-	ast.Inspect(body.decl.Body, func(n ast.Node) bool {
-		if sel, isSelector := n.(*ast.SelectorExpr); isSelector {
-			if generic, args, selected := selectedGeneric(source.Info, sel); selected {
-				found = append(found, b.forwarded(generic, args, index)...)
-			}
-			return true
-		}
-		id, isIdent := n.(*ast.Ident)
-		if !isIdent {
-			return true
-		}
-		inst, instantiated := source.Info.Instances[id]
-		callee := source.Info.Uses[id]
-		if !instantiated || callee == nil || callee.Pkg() == nil {
-			return true
-		}
-		found = append(found, b.forwarded(callee, inst.TypeArgs, index)...)
-		return true
-	})
-	return found
-}
-
-// selectedGeneric is the generic type, and the type arguments of its instance, whose
-// method a selector names: the method's receiver, followed through a pointer and
-// through the embedding that promotes it, so an instance the code reaches by
-// inference, a constructor's result or a field's type, and never spells is found too.
-func selectedGeneric(info *types.Info, sel *ast.SelectorExpr) (types.Object, *types.TypeList, bool) {
+// selectedGeneric is the generic type whose method a selector names: the method's
+// receiver, followed through a pointer and through the embedding that promotes it,
+// so an instance the code reaches by inference, a constructor's result or a field's
+// type, and never spells is found too.
+func selectedGeneric(info *types.Info, sel *ast.SelectorExpr) (types.Object, bool) {
 	selection := info.Selections[sel]
 	if selection == nil || selection.Kind() == types.FieldVal {
-		return nil, nil, false
+		return nil, false
 	}
 	method, isMethod := selection.Obj().(*types.Func)
 	if !isMethod || method.Signature().Recv() == nil {
-		return nil, nil, false
+		return nil, false
 	}
 	recv := types.Unalias(method.Signature().Recv().Type())
 	if pointer, isPointer := recv.(*types.Pointer); isPointer {
 		recv = types.Unalias(pointer.Elem())
 	}
 	named, isNamed := recv.(*types.Named)
-	if !isNamed || named.TypeArgs().Len() == 0 || named.Obj().Pkg() == nil {
-		return nil, nil, false
+	if !isNamed || named.Origin().TypeParams().Len() == 0 || named.Obj().Pkg() == nil {
+		return nil, false
 	}
 	if _, isInterface := named.Underlying().(*types.Interface); isInterface {
-		return nil, nil, false
+		return nil, false
 	}
-	return named.Origin().Obj(), named.TypeArgs(), true
-}
-
-// forwarded is the entries a generic one body instantiates contributes to the body's
-// own: each conversion of the callee's type parameter at an index the body binds to
-// one of its own type parameters, or to a pointer to one.
-func (b *boxSummaries) forwarded(callee types.Object, args *types.TypeList, index map[*types.TypeParam]int) []boxEntry {
-	var found []boxEntry
-	for _, entry := range b.of(callee) {
-		if entry.index >= args.Len() {
-			continue
-		}
-		param, wrapped, isParam := boxedParam(args.At(entry.index))
-		i, own := index[param]
-		if !isParam || !own || (wrapped && entry.pointer) {
-			continue
-		}
-		found = append(found, boxEntry{index: i, pointer: wrapped || entry.pointer, dst: entry.dst})
-	}
-	return found
+	return named.Origin().Obj(), true
 }
