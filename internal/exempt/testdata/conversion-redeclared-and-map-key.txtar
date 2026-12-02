@@ -1,9 +1,10 @@
 One package that stores a value into an existing interface-typed variable
 through a short variable declaration that redeclares it, and values as keys of a
 map whose key type is that interface through an indexed assignment, an
-increment, a store through a type parameter constrained to that map type, and a
-range clause assigning into an index expression in its key and its value
-position, beside a type whose value only a short variable declaration declares.
+increment, a store through a type parameter constrained to that map type, a
+literal of such a type parameter's type, and a range clause assigning into an
+index expression in its key and its value position, beside a type whose value
+only a short variable declaration declares.
 The conversion set holds every store, so interface-satisfaction retains their
 Count methods, and not the last type's.
 
@@ -41,11 +42,17 @@ type rangedValue struct{ n int }
 
 func (r rangedValue) Count() int { return r.n }
 
+type literal struct{ n int }
+
+func (l literal) Count() int { return l.n }
+
 type plain struct{ n int }
 
 func (p plain) Count() int { return p.n }
 
 func put[M ~map[Counter]int](m M) { m[generic{n: 5}] = 1 }
+
+func made[M ~map[Counter]int]() M { return M{literal{n: 8}: 1} }
 
 // Store keeps a held value in c, and the other values but plain as keys of m.
 func Store(m map[Counter]int) int {
@@ -54,6 +61,9 @@ func Store(m map[Counter]int) int {
 	m[keyed{n: 2}] = 1
 	m[bumped{n: 3}]++
 	put(m)
+	for k := range made[map[Counter]int]() {
+		m[k]++
+	}
 	for m[rangedKey{n: 6}] = range 1 {
 	}
 	for _, m[rangedValue{n: 7}] = range []int{1} {

@@ -1,0 +1,69 @@
+One package that declares String and Error methods no code calls, on value and
+pointer receivers, on a generic type returning its type parameter, on an
+interface, and through an embedded field of a defined struct and of an unnamed
+struct an alias names, beside methods of those names a printer never calls: one
+taking a parameter, one returning a number, one declaring a type parameter of
+its own, one named Strings, and GoString and Format methods, which only a
+formatting call's verb asks for. The class retains the first set, with the
+embedded fields on the promotion paths, and none of the second.
+
+-- go.mod --
+module example.com/printers
+
+go 1.27.1
+-- printers.go --
+package printers
+
+import (
+	"fmt"
+	"strconv"
+)
+
+type code int
+
+func (c code) String() string { return strconv.Itoa(int(c)) }
+
+type fault struct{ n int }
+
+func (f *fault) Error() string { return strconv.Itoa(f.n) }
+
+type msg[T any] struct{ v T }
+
+func (m msg[T]) String() T { return m.v }
+
+type labeled interface {
+	String() string
+	Label() int
+}
+
+type inner struct{ n int }
+
+func (i *inner) Error() string { return strconv.Itoa(i.n) }
+
+type wrapper struct{ *inner }
+
+type pair = struct{ *inner }
+
+type withParameter int
+
+func (w withParameter) String(base int) string { return strconv.FormatInt(int64(w), base) }
+
+type numeric int
+
+func (n numeric) String() int { return int(n) }
+
+type generic int
+
+func (g generic) String[P any]() string { return strconv.Itoa(int(g)) }
+
+type plural int
+
+func (p plural) Strings() string { return strconv.Itoa(int(p)) }
+
+type syntax int
+
+func (s syntax) GoString() string { return strconv.Itoa(int(s)) }
+
+func (s syntax) Format(f fmt.State, verb rune) { _, _ = f.Write([]byte(strconv.Itoa(int(s)))) }
+
+var _ pair

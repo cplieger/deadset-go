@@ -14,10 +14,42 @@ func verbRefs(typeName string, members ...string) []string {
 	return qualify("example.com/verbs", typeName, members...)
 }
 
+// walkRetained is what the format-verb detector retained at the formatting calls
+// it walks, every method it retains whatever reaches it ([printerDetail]) aside.
+func walkRetained(t *testing.T, shared *sharedAnalysis) []Exemption {
+	t.Helper()
+	var walked []Exemption
+	for _, e := range retained(t, shared, vocab.FormatVerbContract) {
+		if e.Detail != printerDetail {
+			walked = append(walked, e)
+		}
+	}
+	return walked
+}
+
+// walkRefs is the reference of every symbol [walkRetained] names, once each,
+// sorted.
+func walkRefs(t *testing.T, shared *sharedAnalysis) []string {
+	t.Helper()
+	symbols := shared.inventory(t)
+	refs := make(map[inventory.SymbolID]string, len(symbols))
+	for i := range symbols {
+		refs[symbols[i].ID] = symbols[i].Ref
+	}
+	var got []string
+	for _, e := range walkRetained(t, shared) {
+		if ref, held := refs[e.ID]; held && !slices.Contains(got, ref) {
+			got = append(got, ref)
+		}
+	}
+	slices.Sort(got)
+	return got
+}
+
 func TestFormatVerbContractRetainsTheMethodEveryVerbFamilyCalls(t *testing.T) {
 	t.Parallel()
 	shared := analysisOf(t, "format-verb-firing.txtar", Options{})
-	refs := retainedRefs(t, shared, vocab.FormatVerbContract)
+	refs := walkRefs(t, shared)
 
 	for _, test := range []struct {
 		family   string
@@ -59,7 +91,7 @@ func facilityRefs(typeName string, members ...string) []string {
 func TestFormatVerbContractRetainsTheMethodEveryFacilityCalls(t *testing.T) {
 	t.Parallel()
 	shared := analysisOf(t, "format-verb-facilities.txtar", Options{})
-	refs := retainedRefs(t, shared, vocab.FormatVerbContract)
+	refs := walkRefs(t, shared)
 
 	for _, test := range []struct {
 		facility string
@@ -99,7 +131,7 @@ func TestFormatVerbContractNamesTheFacilityThatFormatted(t *testing.T) {
 
 	type record struct{ ref, site, detail string }
 	var got []record
-	for _, e := range retained(t, shared, vocab.FormatVerbContract) {
+	for _, e := range walkRetained(t, shared) {
 		got = append(got, record{ref: refs[e.ID], site: e.Site.String(), detail: e.Detail})
 	}
 
@@ -132,7 +164,7 @@ func TestFormatVerbContractRetainsNoMethodWhereNoVerbAsksForAString(t *testing.T
 	t.Parallel()
 	shared := analysisOf(t, "format-verb-quiet.txtar", Options{})
 	want := []string{"go://example.com/verbs#Numeric.Count", "go://example.com/verbs#Sharp.Name"}
-	if got := retainedRefs(t, shared, vocab.FormatVerbContract); !slices.Equal(got, want) {
+	if got := walkRefs(t, shared); !slices.Equal(got, want) {
 		t.Errorf("FormatVerbContractDetector(format-verb-quiet.txtar) retained %v, want only the printed fields %v", got, want)
 	}
 }
@@ -148,7 +180,7 @@ func TestFormatVerbContractNamesTheClassTheVerbAndTheSite(t *testing.T) {
 
 	type record struct{ ref, class, site, detail string }
 	var got []record
-	for _, e := range retained(t, shared, vocab.FormatVerbContract) {
+	for _, e := range walkRetained(t, shared) {
 		got = append(got, record{ref: refs[e.ID], class: e.Class, site: e.Site.String(), detail: e.Detail})
 	}
 
@@ -277,7 +309,7 @@ func TestStringOperandsReportsHowFarTheVerbsReachedAndWhetherAnIndexAppeared(t *
 // not see.
 func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 	t.Parallel()
-	refs := retainedRefs(t, analysisOf(t, "format-verb-fields.txtar", Options{}), vocab.FormatVerbContract)
+	refs := walkRefs(t, analysisOf(t, "format-verb-fields.txtar", Options{}))
 
 	for _, test := range []struct {
 		reach    string
@@ -303,51 +335,23 @@ func TestFormatVerbContractRetainsTheMethodsOfTheFieldsItFormats(t *testing.T) {
 	}
 }
 
-// The runtime's panic printer calls Error, or else String, on what panic is handed:
-// a value of the type or a pointer to it keeps the type's method, with the embedded
-// fields on the path to a promoted one, a struct with no name the method it has by
-// promotion, and a generic type's method where it may have the form at the value's
-// instantiation. An argument of an interface or type-parameter type, or a pointer
-// to a type parameter, keeps every String and Error method of the program that
-// takes nothing and returns a string or a type parameter, only Error where the
-// argument's interface declares it. Each archive holds one panic site and its own
-// control, so no site answers for another's.
-func TestFormatVerbContractRetainsWhatThePanicPrinterCalls(t *testing.T) {
+// Every String and Error method of the program the runtime's panic printer or the
+// standard library may call through an interface is retained, whatever reaches it,
+// with the embedded fields on the path to a promoted one; a method of those names
+// in another form, or of another name, is not.
+func TestFormatVerbContractRetainsEveryPrinterMethod(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
-		archive string
-		want    []string
-	}{
-		{archive: "panic-printer-consumer-panic.txtar", want: qualify("example.com/target", "code", "String")},
-		{archive: "panic-printer-unfollowed-promotion.txtar", want: slices.Concat(qualify("example.com/promotion", "inner", "Error"), qualify("example.com/promotion", "wrapper", "inner"))},
-		{archive: "panic-printer-method-type-parameter.txtar"},
-		{archive: "panic-printer-standard-must.txtar", want: qualify("example.com/standardmust", "failure", "Error")},
-		{archive: "panic-printer-error-method.txtar", want: qualify("example.com/panics", "PanicError", "Error")},
-		{archive: "panic-printer-string-method.txtar", want: qualify("example.com/strvalue", "code", "String")},
-		{archive: "panic-printer-string-pointer-method.txtar", want: qualify("example.com/strpointer", "label", "String")},
-		{archive: "panic-printer-promoted-field.txtar", want: slices.Concat(qualify("example.com/promoted", "inner", "Error"), qualify("example.com/promoted", "wrapper", "inner"))},
-		{archive: "panic-printer-generic-method.txtar", want: qualify("example.com/genericmethod", "msg", "String")},
-		{archive: "panic-printer-generic-method-int.txtar"},
-		{archive: "panic-printer-generic-alias.txtar", want: qualify("example.com/genericalias", "msg", "String")},
-		{archive: "panic-printer-unnamed-struct.txtar", want: qualify("example.com/unnamed", "inner", "Error")},
-		{archive: "panic-printer-interface-argument.txtar", want: qualify("example.com/unfollowed", "wrapped", "Error")},
-		{archive: "panic-printer-reflect-value.txtar", want: qualify("example.com/reflected", "code", "String")},
-		{archive: "panic-printer-type-argument.txtar", want: qualify("example.com/typeargs", "code", "String")},
-		{archive: "panic-printer-constraint-type-parameter.txtar", want: qualify("example.com/boundparam", "codes", "String")},
-		{archive: "panic-printer-union-constraint.txtar", want: qualify("example.com/union", "code", "String")},
-		{archive: "panic-printer-type-parameter-pointer.txtar", want: qualify("example.com/typepointer", "code", "String")},
-		{archive: "panic-printer-unnamed-pointer-promotion.txtar", want: qualify("example.com/pointerpromotion", "code", "String")},
-		{archive: "panic-printer-generic-conversion.txtar", want: qualify("example.com/genericconv", "mark", "String")},
-		{archive: "panic-printer-error-precedence.txtar", want: slices.Concat(qualify("example.com/precedence", "first", "Error"), qualify("example.com/precedence", "second", "Error"))},
-		{archive: "panic-printer-redeclared-value.txtar", want: qualify("example.com/redeclared", "code", "String")},
-		{archive: "panic-printer-map-key.txtar", want: qualify("example.com/mapkey", "code", "String")},
-	} {
-		t.Run(test.archive, func(t *testing.T) {
-			t.Parallel()
-			want := slices.Sorted(slices.Values(test.want))
-			if got := retainedRefs(t, analysisOf(t, test.archive, Options{}), vocab.FormatVerbContract); !slices.Equal(got, want) {
-				t.Errorf("FormatVerbContractDetector(%s) retained\n%v\nwant\n%v", test.archive, got, want)
-			}
-		})
+	const archive = "printer-methods.txtar"
+	want := slices.Sorted(slices.Values(slices.Concat(
+		qualify("example.com/printers", "code", "String"),
+		qualify("example.com/printers", "fault", "Error"),
+		qualify("example.com/printers", "msg", "String"),
+		qualify("example.com/printers", "labeled", "String"),
+		qualify("example.com/printers", "inner", "Error"),
+		qualify("example.com/printers", "wrapper", "inner"),
+		qualify("example.com/printers", "pair", "inner"),
+	)))
+	if got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract); !slices.Equal(got, want) {
+		t.Errorf("FormatVerbContractDetector(%s) retained\n%v\nwant\n%v", archive, got, want)
 	}
 }

@@ -26,7 +26,6 @@ type Conversion struct {
 	Interface types.Type
 	To        *types.Interface
 	Callee    *types.Package // on an argument site, the package declaring the function called
-	Func      *types.Func    // on an argument site, the function or method called, where the call names one
 	Name      string
 
 	// Held is, on a site an assertion derives, the position of the assertion and
@@ -68,7 +67,6 @@ type conversionScan struct {
 	at         *inventory.Positions
 	info       *types.Info    // the type information of the variant compiling the file being walked
 	callee     *types.Package // the package of the call whose arguments are being recorded
-	calleeFunc *types.Func    // the function of that call, where it names one
 	results    []types.Type   // the result types of the enclosing function
 	sites      []Conversion
 	holders    []token.Pos // per site, the start of the top-level declaration or specification holding it
@@ -259,37 +257,47 @@ func (s *conversionScan) mapKey(l ast.Expr) {
 	}
 }
 
-// mapKeys is the key type of a map type, and for a type parameter the key type of
-// each map type among its constraint's terms, once per constraint visited.
+// mapKeys is the key type of each map type t may be ([mapTypes]).
 func mapKeys(t types.Type) []types.Type {
+	maps := mapTypes(t)
+	keys := make([]types.Type, 0, len(maps))
+	for _, m := range maps {
+		keys = append(keys, m.Key())
+	}
+	return keys
+}
+
+// mapTypes is the map type t is, and for a type parameter each map type among its
+// constraint's terms, once per constraint visited.
+func mapTypes(t types.Type) []*types.Map {
 	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
-		var keys []types.Type
-		termMapKeys(param.Constraint(), make(map[types.Type]bool), &keys)
-		return keys
+		var maps []*types.Map
+		termMaps(param.Constraint(), make(map[types.Type]bool), &maps)
+		return maps
 	}
 	if m, isMap := gotypes.Underlying(t).(*types.Map); isMap {
-		return []types.Type{m.Key()}
+		return []*types.Map{m}
 	}
 	return nil
 }
 
-// termMapKeys appends the key types of the map types one constraint element
-// permits: an interface's embedded elements, a union's terms and a single type.
-func termMapKeys(t types.Type, seen map[types.Type]bool, keys *[]types.Type) {
+// termMaps appends the map types one constraint element permits: an interface's
+// embedded elements, a union's terms and a single type.
+func termMaps(t types.Type, seen map[types.Type]bool, maps *[]*types.Map) {
 	if t == nil || seen[t] {
 		return
 	}
 	seen[t] = true
 	switch u := t.Underlying().(type) {
 	case *types.Map:
-		*keys = append(*keys, u.Key())
+		*maps = append(*maps, u)
 	case *types.Interface:
 		for embedded := range u.EmbeddedTypes() {
-			termMapKeys(embedded, seen, keys)
+			termMaps(embedded, seen, maps)
 		}
 	case *types.Union:
 		for term := range u.Terms() {
-			termMapKeys(term.Type(), seen, keys)
+			termMaps(term.Type(), seen, maps)
 		}
 	}
 }
@@ -320,10 +328,9 @@ func (s *conversionScan) call(c *ast.CallExpr) {
 		return
 	}
 	s.errorsAs(c)
-	held, heldFunc := s.callee, s.calleeFunc
+	held := s.callee
 	s.callee = s.calleePackage(c.Fun)
-	s.calleeFunc, _ = s.info.Uses[calleeName(c.Fun)].(*types.Func)
-	defer func() { s.callee, s.calleeFunc = held, heldFunc }()
+	defer func() { s.callee = held }()
 	// One call supplying every parameter from one multi-valued operand.
 	if len(c.Args) == 1 && !c.Ellipsis.IsValid() {
 		if tuple, ok := s.typeOf(c.Args[0]).(*types.Tuple); ok {
@@ -407,8 +414,15 @@ func calleeName(fun ast.Expr) *ast.Ident {
 // composite records the elements of one composite literal stored into an
 // interface-typed element, key or field. The literal's own type is read from the
 // type information rather than from the syntax, so an element whose type the
-// outer literal elides is recorded too.
+// outer literal elides is recorded too, and a literal of a type parameter's type
+// stores into each map type its constraint permits.
 func (s *conversionScan) composite(lit *ast.CompositeLit) {
+	if _, isParam := types.Unalias(s.typeOf(lit)).(*types.TypeParam); isParam {
+		for _, m := range mapTypes(s.typeOf(lit)) {
+			s.elements(m.Elem(), m.Key(), lit.Elts)
+		}
+		return
+	}
 	switch u := gotypes.Underlying(s.typeOf(lit)).(type) {
 	case *types.Slice:
 		s.elements(u.Elem(), nil, lit.Elts)
@@ -566,7 +580,7 @@ func (s *conversionScan) keep(dst, from types.Type, pos token.Pos) {
 	if iface == nil || !concrete(from) {
 		return
 	}
-	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee, Func: s.calleeFunc})
+	s.sites = append(s.sites, Conversion{From: from, Interface: dst, To: iface, Name: spell(dst), Site: pos, Callee: s.callee})
 	s.holders = append(s.holders, s.holder)
 }
 

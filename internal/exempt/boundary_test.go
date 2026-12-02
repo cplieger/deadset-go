@@ -100,7 +100,7 @@ func TestEncodingReflectionRetainsWhatAConsumersWrapperReaches(t *testing.T) {
 func TestFormatVerbContractRetainsWhatAConsumersPrintWrapperFormats(t *testing.T) {
 	t.Parallel()
 	shared := analysisOf(t, consumerArchive, Options{})
-	refs := retainedRefs(t, shared, vocab.FormatVerbContract)
+	refs := walkRefs(t, shared)
 
 	for _, test := range []struct {
 		consumer string

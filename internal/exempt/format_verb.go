@@ -6,16 +6,11 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/deadset-go/v2/internal/facts"
-	"github.com/cplieger/deadset-go/v2/internal/inventory"
-	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
 	"github.com/cplieger/deadset-spec/v8/vocab"
-	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 )
 
@@ -110,31 +105,19 @@ const anyVerb rune = 0
 // the tables of this file and the program's functions forwarding their variadic
 // operands to one. A computed format string binds every operand; only a method taking
 // no argument and returning one string is retained; and an operand reaches through a
-// pointer, a slice, an array and a map, stopping at each defined type. The builtin
-// panic is a facility too: it keeps the Error and String methods of the type its
-// argument has, with no walk beneath it but the embedded fields of a promoted one,
-// and where that argument is an interface, a type parameter or a pointer to one,
-// every Error and String method of the program. A panic a loaded consumer writes
-// counts as the target's do, a panic with such an argument in the source of a module
-// the program imports counts at the import, and a value the program hands to a
-// function outside it keeps its Error and String methods, because that function
-// may panic with it.
+// pointer, a slice, an array and a map, stopping at each defined type. Every String
+// and Error method of the program is retained besides, whatever reaches it
+// ([formatFlow.keepEveryPrinter]), because the runtime's panic printer and the
+// standard library call them on values no analysis traces.
 func FormatVerbContractDetector(in *Program) ([]Exemption, error) {
 	sites := newDeclarationSites(in.Result.Fset)
 	f := &formatFlow{kept: newRetention(in, vocab.FormatVerbContract), sites: sites, wrappers: forwardingWrappers(in, sites)}
 	if err := f.walkCalls(); err != nil {
 		return nil, err
 	}
-	if err := f.walkConsumerPanics(); err != nil {
+	if err := f.keepEveryPrinter(); err != nil {
 		return nil, err
 	}
-	if err := f.walkOutsidePanics(); err != nil {
-		return nil, err
-	}
-	if err := f.keepHandedOutside(); err != nil {
-		return nil, err
-	}
-	f.keepUnfollowedPanics()
 	return f.kept.exemptions(), nil
 }
 
@@ -143,531 +126,125 @@ type formatFlow struct {
 	kept     *retention
 	sites    *declarationSites
 	wrappers printWrappers
-
-	// unfollowed is every panic site whose argument has an interface or
-	// type-parameter type (whose underlying type is its constraint), or is a
-	// pointer to a type parameter, which
-	// [formatFlow.keepUnfollowedPanics] answers.
-	unfollowed []unfollowedPanic
 }
 
-// unfollowedPanic is one panic site whose argument's dynamic type is not followed,
-// and the interface that argument's static type is, or its type parameter's
-// constraint.
-type unfollowedPanic struct {
-	iface *types.Interface
-	site  evidence
-}
+// printerDetail is the detail of a method retained because the program may print
+// a value with it where no analysis follows the value: the runtime's panic printer
+// calls Error on a panic value implementing error and otherwise String on a
+// fmt.Stringer (preprintpanics in go1.27.4 src/runtime/panic.go), and the standard
+// library calls both on values it is handed.
+const printerDetail = "formatted through an interface by the runtime and the standard library"
 
-// panicDetail is the detail of a method the runtime's panic printer calls.
-const panicDetail = "formatted by the runtime's panic printer"
-
-// panicked records what one call of the builtin panic hands the runtime's panic
-// printer, which calls Error on a value implementing error and otherwise String
-// on a fmt.Stringer (preprintpanics in go1.27.4 src/runtime/panic.go). A value of
-// a type T or *T keeps T's two methods, with no walk beneath T, and a value of a
-// struct type with no name the two it has by promotion. The load admits a file
-// with type errors, so a call of panic may have no argument or several.
-func (f *formatFlow) panicked(info *types.Info, call *ast.CallExpr) error {
-	b, isBuiltin := info.Uses[calledIdent(call.Fun)].(*types.Builtin)
-	if !isBuiltin || b.Name() != "panic" || len(call.Args) != 1 {
-		return nil
-	}
-	t := info.TypeOf(call.Args[0])
-	if t == nil {
-		return nil
-	}
-	site, err := f.kept.site(call.Args[0].Pos())
-	if err != nil {
-		return err
-	}
-	if iface := unfollowedInterface(t); iface != nil {
-		f.unfollowed = append(f.unfollowed, unfollowedPanic{iface: iface, site: site})
-		return nil
-	}
-	if named := panickedType(t); named != nil {
-		f.keepPrinting(named, &site, panicDetail)
-		return nil
-	}
-	keepPromotedPrinting(f.kept, t, &site, panicDetail, stringMethod, errorMethod)
-	return nil
-}
-
-// unfollowedInterface is the interface whose every implementation a panic argument
-// of type t may hold: t's own where t is an interface or a type parameter (whose
-// underlying type is its constraint), and the constraint of the type parameter a
-// pointer type points to, whose pointee may be any type argument. It is nil for any
-// other type.
-func unfollowedInterface(t types.Type) *types.Interface {
-	t = types.Unalias(t)
-	if pointer, isPointer := t.(*types.Pointer); isPointer {
-		if param, isParam := types.Unalias(pointer.Elem()).(*types.TypeParam); isParam {
-			t = param
-		}
-	}
-	iface, _ := t.Underlying().(*types.Interface)
-	return iface
-}
-
-// panickedType is the defined type T of a panic value of type T or *T, or nil.
-func panickedType(t types.Type) *types.Named {
-	t = types.Unalias(t)
-	if pointer, isPointer := t.(*types.Pointer); isPointer {
-		t = types.Unalias(pointer.Elem())
-	}
-	named, _ := t.(*types.Named)
-	return named
-}
-
-// keepUnfollowedPanics keeps, where a panic argument's dynamic type is not
-// followed, every Error and String method of the program the printer may call
-// ([formatFlow.keepEveryPrinting]), at the first such site in production code, else
-// the first. It matches no type against the argument's interface, so no value
-// that reaches the argument where the analysis does not look can lose its method.
-func (f *formatFlow) keepUnfollowedPanics() {
-	if len(f.unfollowed) == 0 {
-		return
-	}
-	sites := productionFirst(f.unfollowed)
-	var printable *printableTypes
-	for _, name := range []string{errorMethod, stringMethod} {
-		j := slices.IndexFunc(sites, func(u unfollowedPanic) bool { return u.asks(name) })
-		if j < 0 {
-			continue
-		}
-		if printable == nil {
-			printable = f.printableTypes()
-		}
-		f.keepEveryPrinting(printable, &sites[j].site, name)
-	}
-}
-
-// productionFirst is a copy of the sites with those in production code first, each
-// group in its order.
-func productionFirst(sites []unfollowedPanic) []unfollowedPanic {
-	sorted := slices.Clone(sites)
-	slices.SortStableFunc(sorted, func(a, b unfollowedPanic) int {
-		switch {
-		case a.site.testCode() == b.site.testCode():
-			return 0
-		case b.site.testCode():
-			return -1
-		default:
-			return 1
-		}
-	})
-	return sorted
-}
-
-// printableTypes is every method the target and its loaded consumers declare, and
-// every type they write or instantiate, once, each with the method set of a
-// pointer to it, which holds its value's methods too.
-type printableTypes struct {
-	methods []*types.Func
-	types   []printableType
-}
-
-// printableType is one type and the method set of a pointer to it.
-type printableType struct {
-	t   types.Type
-	set *types.MethodSet
-}
-
-// printableTypes collects what [formatFlow.keepEveryPrinting] reads: every method
-// declared on a type that is not an interface, and every type a type expression
-// writes, an alias's right-hand side and a struct type with no name among them,
-// every type declared or instantiated, and every type converted to an interface.
-func (f *formatFlow) printableTypes() *printableTypes {
+// keepEveryPrinter keeps every String and Error method the target and its loaded
+// consumers declare in the form the machinery may call ([keepsAs]), on a type or
+// an interface, each at its own declaration, and every such method a type they
+// write has by promotion, with the embedded fields on the path, at the position
+// that writes the type. No use of the value is asked for, so no path by which a
+// value reaches a printer can be missed.
+func (f *formatFlow) keepEveryPrinter() error {
 	in := f.kept.in
-	held := &printableTypes{}
-	var seen typeutil.Map
-	add := func(t types.Type) {
-		t = types.Unalias(t)
-		if pointer, isPointer := t.(*types.Pointer); isPointer {
-			t = types.Unalias(pointer.Elem())
-		}
-		if _, isParam := t.(*types.TypeParam); isParam || types.IsInterface(t) || seen.At(t) != nil {
-			return
-		}
-		seen.Set(t, true)
-		held.types = append(held.types, printableType{t: t, set: types.NewMethodSet(types.NewPointer(t))})
-	}
-	for i := range in.programConversions {
-		add(in.programConversions[i].From)
-	}
+	var held printerTypes
 	pkgs := slices.Clone(in.Facts.Packages())
 	for _, consumer := range in.Result.Referencing() {
 		pkgs = append(pkgs, consumer.Packages...)
 	}
 	for _, p := range pkgs {
-		if p.TypesInfo != nil {
-			held.addPackage(p.TypesInfo, add)
+		if p.TypesInfo == nil {
+			continue
 		}
+		if err := f.keepDeclaredPrinters(p.TypesInfo); err != nil {
+			return err
+		}
+		held.addPackage(p.TypesInfo)
 	}
-	return held
+	return f.keepPromotedPrinters(&held)
 }
 
-// addPackage collects the methods and types of one package.
-func (p *printableTypes) addPackage(info *types.Info, add func(types.Type)) {
+// keepDeclaredPrinters records each String and Error method one package declares,
+// at its declaration.
+func (f *formatFlow) keepDeclaredPrinters(info *types.Info) error {
 	for _, obj := range info.Defs {
-		switch obj := obj.(type) {
-		case *types.Func:
-			if recv := obj.Signature().Recv(); recv != nil && !types.IsInterface(recv.Type()) {
-				p.methods = append(p.methods, obj)
-			}
-		case *types.TypeName:
-			add(obj.Type())
-		}
-	}
-	for _, tv := range info.Types {
-		if tv.IsType() {
-			add(tv.Type)
-		}
-	}
-	for _, inst := range info.Instances {
-		add(inst.Type)
-		for arg := range inst.TypeArgs.Types() {
-			add(arg)
-		}
-	}
-}
-
-// keepEveryPrinting records, at one site, every method of the given name the
-// program declares in the form the printer may call ([keepsAs]), and every one a
-// type it writes has by promotion, with the embedded fields on the promotion path.
-func (f *formatFlow) keepEveryPrinting(printable *printableTypes, site *evidence, name string) {
-	const detail = panicDetail + " from an argument whose type is not followed"
-	for _, m := range printable.methods {
-		if m.Name() == name && keepsAs(m) {
-			f.kept.record(m, site, detail)
-		}
-	}
-	for i := range printable.types {
-		one := &printable.types[i]
-		if sel := one.set.Lookup(nil, name); sel != nil && len(sel.Index()) > 1 {
-			if m, isFunc := sel.Obj().(*types.Func); isFunc && keepsAs(m) {
-				f.kept.promoted(one.t, sel, site, detail)
-			}
-		}
-	}
-}
-
-// asks reports whether the printer may call the named method on the argument: a
-// value of an interface declaring Error() string is always printed by its Error.
-func (p *unfollowedPanic) asks(name string) bool {
-	if name != stringMethod {
-		return true
-	}
-	for m := range p.iface.Methods() {
-		if m.Name() == errorMethod && printsAs(m) {
-			return false
-		}
-	}
-	return true
-}
-
-// walkConsumerPanics records the panic calls of every loaded consumer's files,
-// each file once, which print a target value as the target's own do.
-func (f *formatFlow) walkConsumerPanics() error {
-	in := f.kept.in
-	for _, consumer := range in.Result.Referencing() {
-		for p, file := range inventory.Sources(consumer.Packages, in.Result.Fset) {
-			if err := f.walkPanics(p.TypesInfo, file); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// walkPanics records the panic calls of one source file.
-func (f *formatFlow) walkPanics(info *types.Info, file *ast.File) error {
-	var failed error
-	ast.Inspect(file, func(n ast.Node) bool {
-		if call, isCall := n.(*ast.CallExpr); isCall && failed == nil {
-			failed = f.panicked(info, call)
-		}
-		return failed == nil
-	})
-	return failed
-}
-
-// outsidePanic is what the panics of one package outside the program may ask the
-// printer for: a value whose type is not followed, printed by its Error, and one
-// printed by its Error or else its String.
-type outsidePanic struct {
-	asError, asAny bool
-}
-
-// walkOutsidePanics reads the source of every package of a module outside the
-// program that the program imports, the standard library's aside, and where one
-// panics with an argument whose type is not followed, records an unfollowed panic
-// site at each import of the program that reaches that package. A value enters
-// the standard library only through a call, which [formatFlow.keepHandedOutside]
-// answers, so its source is not read.
-func (f *formatFlow) walkOutsidePanics() error {
-	in := f.kept.in
-	panicking := outsidePanicking(in)
-	if len(panicking) == 0 {
-		return nil
-	}
-	r := importReach{panicking: panicking, memo: make(map[*packages.Package]outsidePanic)}
-	for _, p := range in.Facts.Program() {
-		for _, file := range in.Facts.Files(p) {
-			if err := f.recordImports(p, file, &r); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// recordImports records an unfollowed panic site at each import of one file
-// that reaches a panicking package outside the program.
-func (f *formatFlow) recordImports(p *packages.Package, file *ast.File, r *importReach) error {
-	for _, spec := range file.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
+		m, isFunc := obj.(*types.Func)
+		if !isFunc || m.Signature().Recv() == nil || (m.Name() != stringMethod && m.Name() != errorMethod) || !keepsAs(m) {
 			continue
 		}
-		imported := p.Imports[path]
-		if imported == nil {
+		if _, held := f.kept.in.Resolve.Object(m); !held {
 			continue
 		}
-		found := r.of(imported)
-		if !found.asError && !found.asAny {
-			continue
-		}
-		site, err := f.kept.site(spec.Path.Pos())
+		site, err := f.kept.site(m.Pos())
 		if err != nil {
 			return err
 		}
-		if found.asError {
-			f.unfollowed = append(f.unfollowed, unfollowedPanic{iface: errorInterface, site: site})
-		}
-		if found.asAny {
-			f.unfollowed = append(f.unfollowed, unfollowedPanic{iface: types.NewInterfaceType(nil, nil).Complete(), site: site})
-		}
+		f.kept.record(m, &site, printerDetail)
 	}
 	return nil
 }
 
-// importReach answers which panics outside the program a package's import
-// closure holds, each package once.
-type importReach struct {
-	panicking map[*types.Package]outsidePanic
-	memo      map[*packages.Package]outsidePanic
-}
-
-// of is what the panics of p and of every package it imports may ask for.
-func (r *importReach) of(p *packages.Package) outsidePanic {
-	if found, held := r.memo[p]; held {
-		return found
-	}
-	r.memo[p] = outsidePanic{}
-	found := r.panicking[p.Types]
-	for _, imported := range p.Imports {
-		next := r.of(imported)
-		found.asError = found.asError || next.asError
-		found.asAny = found.asAny || next.asAny
-	}
-	r.memo[p] = found
-	return found
-}
-
-// outsidePanicking is every package of a module outside the program, the standard
-// library's aside, whose source panics with an argument whose type is not followed.
-func outsidePanicking(in *Program) map[*types.Package]outsidePanic {
-	panicking := make(map[*types.Package]outsidePanic)
-	for _, pkg := range in.outside {
-		if standardLibrary(pkg.Path()) {
-			continue
-		}
-		if source, read := in.sources.Read(pkg); read {
-			if found := outsidePanicsOf(source); found.asError || found.asAny {
-				panicking[pkg] = found
-			}
-		}
-	}
-	return panicking
-}
-
-// outsidePanicsOf is what the panic calls of one package's source may ask for.
-func outsidePanicsOf(source *load.Source) outsidePanic {
-	var found outsidePanic
-	for _, file := range source.Files {
-		ast.Inspect(file, func(n ast.Node) bool {
-			if iface := unfollowedPanicOf(source.Info, n); iface != nil {
-				p := unfollowedPanic{iface: iface}
-				found.asError = found.asError || !p.asks(stringMethod)
-				found.asAny = found.asAny || p.asks(stringMethod)
-			}
-			return true
-		})
-	}
-	return found
-}
-
-// unfollowedPanicOf is the [unfollowedInterface] of the argument where n is a call
-// of the builtin panic, and nil otherwise.
-func unfollowedPanicOf(info *types.Info, n ast.Node) *types.Interface {
-	call, isCall := n.(*ast.CallExpr)
-	if !isCall || len(call.Args) != 1 {
-		return nil
-	}
-	if b, isBuiltin := info.Uses[calledIdent(call.Fun)].(*types.Builtin); !isBuiltin || b.Name() != "panic" {
-		return nil
-	}
-	if t := info.TypeOf(call.Args[0]); t != nil {
-		return unfollowedInterface(t)
-	}
-	return nil
-}
-
-// standardLibrary reports whether path names a package of the standard library,
-// whose first path element holds no dot, as the go command reads it.
-func standardLibrary(path string) bool {
-	first, _, _ := strings.Cut(path, "/")
-	return !strings.Contains(first, ".")
-}
-
-// calleePanics answers, for functions outside the program, whether a value
-// handed to one may reach a panic: its own body, read from its package's source,
-// passes the builtin panic an argument whose type is not followed, or that source
-// cannot answer, because it cannot be read, is partial or fails its type check.
-// Each function is answered once.
-type calleePanics struct {
-	in     *Program
-	bodies map[*types.Func]bool
-}
-
-// panics reports whether a value handed to fn may reach a panic. A function the
-// complete source declares with no body holds none, an interface method among
-// them, and so does a call that names no function.
-func (s *calleePanics) panics(fn *types.Func) bool {
-	if fn == nil || fn.Pkg() == nil {
-		return false
-	}
-	fn = fn.Origin()
-	if held, known := s.bodies[fn]; known {
-		return held
-	}
-	source, read := s.in.sources.Read(fn.Pkg())
-	held := !read || !source.Complete || bodyPanics(source, fn)
-	s.bodies[fn] = held
-	return held
-}
-
-// bodyPanics reports whether the body source declares for fn passes the builtin
-// panic an argument whose type is not followed.
-func bodyPanics(source *load.Source, fn *types.Func) bool {
-	found := false
-	for _, file := range source.Files {
-		for _, decl := range file.Decls {
-			d, isFunc := decl.(*ast.FuncDecl)
-			if !isFunc || d.Body == nil || d.Name.Name != fn.Name() || declaredReceiver(d) != receiverNameOf(fn) {
+// keepPromotedPrinters records, for every type held, each String and Error method a
+// pointer to it has by promotion, with the embedded fields on the path, at the
+// position that writes the type.
+func (f *formatFlow) keepPromotedPrinters(held *printerTypes) error {
+	for i := range held.types {
+		one := &held.types[i]
+		set := types.NewMethodSet(types.NewPointer(one.t))
+		for _, name := range []string{stringMethod, errorMethod} {
+			sel := set.Lookup(nil, name)
+			if sel == nil || len(sel.Index()) < 2 {
 				continue
 			}
-			ast.Inspect(d.Body, func(n ast.Node) bool {
-				found = found || unfollowedPanicOf(source.Info, n) != nil
-				return !found
-			})
+			if m, isFunc := sel.Obj().(*types.Func); !isFunc || !keepsAs(m) {
+				continue
+			}
+			site, err := f.kept.site(one.at)
+			if err != nil {
+				return err
+			}
+			f.kept.promoted(one.t, sel, &site, printerDetail)
 		}
-	}
-	return found
-}
-
-// declaredReceiver is the name of the type one declared method's receiver names, and
-// the empty string for a function.
-func declaredReceiver(d *ast.FuncDecl) string {
-	if d.Recv == nil || len(d.Recv.List) == 0 {
-		return ""
-	}
-	t := d.Recv.List[0].Type
-	if star, isStar := t.(*ast.StarExpr); isStar {
-		t = star.X
-	}
-	switch x := t.(type) {
-	case *ast.IndexExpr:
-		t = x.X
-	case *ast.IndexListExpr:
-		t = x.X
-	}
-	if id, isIdent := t.(*ast.Ident); isIdent {
-		return id.Name
-	}
-	return ""
-}
-
-// receiverNameOf is the name of the defined type fn is a method of, and the empty
-// string for a function.
-func receiverNameOf(fn *types.Func) string {
-	recv := fn.Signature().Recv()
-	if recv == nil {
-		return ""
-	}
-	if named := panickedType(recv.Type()); named != nil {
-		return named.Obj().Name()
-	}
-	return ""
-}
-
-// keepHandedOutside keeps the Error and String methods of every type a value of
-// which the program converts to an interface at an argument of a function outside
-// it, a promoted one with the embedded fields on its path, because that function
-// may panic with the value and the runtime then prints it. A function counts where
-// its own body panics with an argument whose type is not followed, as a Must
-// function does with the error it is handed, or where its source cannot answer
-// ([calleePanics]). Each type is kept once, at its first site in production code,
-// else its first.
-func (f *formatFlow) keepHandedOutside() error {
-	const detail = panicDetail + " from code outside the analyzed program it is handed to"
-	in := f.kept.in
-	program := make(map[string]bool)
-	for _, p := range in.Facts.Program() {
-		program[p.PkgPath] = true
-	}
-	callees := calleePanics{in: in, bodies: make(map[*types.Func]bool)}
-	handedOut := func(c *facts.Conversion) bool {
-		return c.Callee != nil && !program[c.Callee.Path()] && callees.panics(c.Func)
-	}
-	var kept typeutil.Map // a type's value is true once kept at a site in production code
-	for i := range in.programConversions {
-		c := &in.programConversions[i]
-		if !handedOut(c) {
-			continue
-		}
-		held, seen := kept.At(c.From).(bool)
-		if seen && held {
-			continue
-		}
-		site, err := f.kept.site(c.Site)
-		if err != nil {
-			return err
-		}
-		if seen && site.testCode() {
-			continue
-		}
-		kept.Set(c.From, !site.testCode())
-		f.keepHanded(c, &site, detail)
 	}
 	return nil
 }
 
-// keepHanded records the Error and String methods of the type of one value
-// handed outside the program, its own or promoted, with the embedded fields on the
-// path; only Error where the parameter's interface declares it, because the value
-// is printed by its Error from there on.
-func (f *formatFlow) keepHanded(c *facts.Conversion, site *evidence, detail string) {
-	names := []string{errorMethod}
-	if (&unfollowedPanic{iface: c.To}).asks(stringMethod) {
-		names = append(names, stringMethod)
+// printerTypes is every struct type a program writes, once, with the first position
+// that writes it: a declared type, a type expression, an alias's right-hand side and
+// an instantiation among them. Only a struct type has embedded fields to promote a
+// method through.
+type printerTypes struct {
+	seen  typeutil.Map
+	types []printerType
+}
+
+// printerType is one type and a position that writes it.
+type printerType struct {
+	t  types.Type
+	at token.Pos
+}
+
+// addPackage holds the struct types one package writes.
+func (p *printerTypes) addPackage(info *types.Info) {
+	for id, obj := range info.Defs {
+		if name, isType := obj.(*types.TypeName); isType {
+			p.add(name.Type(), id.Pos())
+		}
 	}
-	if named := panickedType(c.From); named != nil {
-		keepPrintingMethods(f.kept, named, site, detail, names...)
+	for expr, tv := range info.Types {
+		if tv.IsType() {
+			p.add(tv.Type, expr.Pos())
+		}
+	}
+	for id, inst := range info.Instances {
+		p.add(inst.Type, id.Pos())
+	}
+}
+
+// add holds t, read through an alias, where it is a struct type not held yet.
+func (p *printerTypes) add(t types.Type, at token.Pos) {
+	t = types.Unalias(t)
+	if _, isStruct := t.Underlying().(*types.Struct); !isStruct || p.seen.At(t) != nil {
 		return
 	}
-	keepPromotedPrinting(f.kept, types.NewPointer(c.From), site, detail, names...)
+	p.seen.Set(t, true)
+	p.types = append(p.types, printerType{t: t, at: at})
 }
 
 // walkCalls records every value a formatting call asks for a string.
@@ -690,9 +267,6 @@ func (f *formatFlow) walkFile(info *types.Info, file *ast.File) error {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || failed != nil {
 			return failed == nil
-		}
-		if failed = f.panicked(info, call); failed != nil {
-			return false
 		}
 		callees, _ := f.kept.in.callees(info, call)
 		for _, callee := range callees {

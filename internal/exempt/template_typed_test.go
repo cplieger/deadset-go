@@ -56,7 +56,7 @@ func TestATemplateExecutionReadsWhatItsTypedActionsName(t *testing.T) {
 
 func TestTheFormattingWalkReadsWhatFmtPrints(t *testing.T) {
 	t.Parallel()
-	refs := retainedRefs(t, analysisOf(t, "format-verb-printed.txtar", Options{}), vocab.FormatVerbContract)
+	refs := walkRefs(t, analysisOf(t, "format-verb-printed.txtar", Options{}))
 	want := qualifiedAll("example.com/printed",
 		"formatted.Format", "goSyntax.GoString", "holder.P", "hidden.h", "nested.c", "outer.in",
 		"plain.A", "plain.b", "stringy.String", "topPtr.e")
