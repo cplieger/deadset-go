@@ -1,6 +1,7 @@
 An application whose internal package store declares Local, named only in its own
-file, and the unexported function unused, which nothing calls. An ignore entry
-records Local's narrowing finding.
+file, and the unexported function unused, which nothing calls. One ignore entry
+records Local's narrowing finding; a second names DS1002 on Local, which is live,
+so it is stale and its message names what Local's declaration reports.
 
 -- go.mod --
 module example.com/rooted
@@ -31,6 +32,12 @@ func main() { println(store.Read()) }
       "symbol": "go://example.com/rooted/internal/store#Local",
       "path": "internal/store/store.go",
       "reason": "recorded"
+    },
+    {
+      "code": "DS1002",
+      "symbol": "go://example.com/rooted/internal/store#Local",
+      "path": "internal/store/store.go",
+      "reason": "names a live declaration"
     }
   ]
 }

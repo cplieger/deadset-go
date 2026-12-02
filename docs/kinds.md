@@ -199,7 +199,7 @@ A method that matches a method of an exported interface declared outside the tar
 
 A declared cross-language edge counts as a reference from outside the symbol's own package. So a narrowing finding on a symbol an edge names is published as a pending evaluation rather than as a finding, as [How the analysis decides](analysis.md#cross-language-edges) describes.
 
-A run whose configuration names an entry of `roots.patterns` in the `go://` scheme, a pattern or an exact reference, reports neither DS1501 nor DS1502. A configured root says that code outside the analysis uses the target in ways the run does not see, so the consumer set is open, and narrowing advice needs a closed one. A suppression record naming one of these findings is dormant, not stale.
+A run whose configuration names an entry of `roots.patterns` in the `go://` scheme, a pattern or an exact reference, reports neither DS1501 nor DS1502. A configured root says that code outside the analysis uses the target in ways the run does not see, so the consumer set is open, and narrowing advice needs a closed one. A suppression record naming one of these findings is dormant, not stale. A baseline write in such a target records no row for either code, because neither finding is in the write's rounds, so it drops any row that recorded one.
 
 ### DS1501 unnecessary-export
 
