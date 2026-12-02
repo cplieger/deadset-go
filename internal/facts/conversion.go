@@ -268,37 +268,49 @@ func mapKeys(t types.Type) []types.Type {
 }
 
 // mapTypes is the map type t is, and for a type parameter each map type among its
-// constraint's terms, once per constraint visited.
+// constraint's terms ([termTypes]).
 func mapTypes(t types.Type) []*types.Map {
-	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
-		var maps []*types.Map
-		termMaps(param.Constraint(), make(map[types.Type]bool), &maps)
-		return maps
+	var maps []*types.Map
+	for _, u := range termTypes(t) {
+		if m, isMap := u.(*types.Map); isMap {
+			maps = append(maps, m)
+		}
 	}
-	if m, isMap := gotypes.Underlying(t).(*types.Map); isMap {
-		return []*types.Map{m}
+	return maps
+}
+
+// termTypes is the underlying type of t, and for a type parameter the underlying
+// type of each type term its constraint permits, once per constraint visited.
+func termTypes(t types.Type) []types.Type {
+	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
+		var terms []types.Type
+		collectTerms(param.Constraint(), make(map[types.Type]bool), &terms)
+		return terms
+	}
+	if u := gotypes.Underlying(t); u != nil {
+		return []types.Type{u}
 	}
 	return nil
 }
 
-// termMaps appends the map types one constraint element permits: an interface's
-// embedded elements, a union's terms and a single type.
-func termMaps(t types.Type, seen map[types.Type]bool, maps *[]*types.Map) {
+// collectTerms appends the underlying types one constraint element permits: an
+// interface's embedded elements, a union's terms and a single type.
+func collectTerms(t types.Type, seen map[types.Type]bool, terms *[]types.Type) {
 	if t == nil || seen[t] {
 		return
 	}
 	seen[t] = true
 	switch u := t.Underlying().(type) {
-	case *types.Map:
-		*maps = append(*maps, u)
 	case *types.Interface:
 		for embedded := range u.EmbeddedTypes() {
-			termMaps(embedded, seen, maps)
+			collectTerms(embedded, seen, terms)
 		}
 	case *types.Union:
 		for term := range u.Terms() {
-			termMaps(term.Type(), seen, maps)
+			collectTerms(term.Type(), seen, terms)
 		}
+	default:
+		*terms = append(*terms, u)
 	}
 }
 
@@ -415,23 +427,28 @@ func calleeName(fun ast.Expr) *ast.Ident {
 // interface-typed element, key or field. The literal's own type is read from the
 // type information rather than from the syntax, so an element whose type the
 // outer literal elides is recorded too, and a literal of a type parameter's type
-// stores into each map type its constraint permits.
+// stores into each slice, array, map and struct type its constraint permits.
 func (s *conversionScan) composite(lit *ast.CompositeLit) {
 	if _, isParam := types.Unalias(s.typeOf(lit)).(*types.TypeParam); isParam {
-		for _, m := range mapTypes(s.typeOf(lit)) {
-			s.elements(m.Elem(), m.Key(), lit.Elts)
+		for _, term := range termTypes(s.typeOf(lit)) {
+			s.compositeOf(term, lit.Elts)
 		}
 		return
 	}
-	switch u := gotypes.Underlying(s.typeOf(lit)).(type) {
+	s.compositeOf(gotypes.Underlying(s.typeOf(lit)), lit.Elts)
+}
+
+// compositeOf records the elements of a literal whose underlying type is u.
+func (s *conversionScan) compositeOf(u types.Type, elts []ast.Expr) {
+	switch u := u.(type) {
 	case *types.Slice:
-		s.elements(u.Elem(), nil, lit.Elts)
+		s.elements(u.Elem(), nil, elts)
 	case *types.Array:
-		s.elements(u.Elem(), nil, lit.Elts)
+		s.elements(u.Elem(), nil, elts)
 	case *types.Map:
-		s.elements(u.Elem(), u.Key(), lit.Elts)
+		s.elements(u.Elem(), u.Key(), elts)
 	case *types.Struct:
-		s.fields(u, lit.Elts)
+		s.fields(u, elts)
 	}
 }
 

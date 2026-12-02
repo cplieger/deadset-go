@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
 	"github.com/cplieger/deadset-spec/v8/vocab"
-	"golang.org/x/tools/go/types/typeutil"
 )
 
 // The packages whose functions format a value with the formatting machinery, and
@@ -205,12 +204,14 @@ func (f *formatFlow) keepPromotedPrinters(held *printerTypes) error {
 	return nil
 }
 
-// printerTypes is every struct type a program writes, once, with the first position
-// that writes it: a declared type, a type expression, an alias's right-hand side and
-// an instantiation among them. Only a struct type has embedded fields to promote a
-// method through.
+// printerTypes is every struct type a program writes, once per type the checker
+// made, with the first position that writes it: a declared type, a type expression,
+// an alias's right-hand side and an instantiation among them. Only a struct type has
+// embedded fields to promote a method through. Two struct types with no name that
+// are written apart are two entries though they are identical, because each has its
+// own fields.
 type printerTypes struct {
-	seen  typeutil.Map
+	seen  map[types.Type]bool
 	types []printerType
 }
 
@@ -240,10 +241,13 @@ func (p *printerTypes) addPackage(info *types.Info) {
 // add holds t, read through an alias, where it is a struct type not held yet.
 func (p *printerTypes) add(t types.Type, at token.Pos) {
 	t = types.Unalias(t)
-	if _, isStruct := t.Underlying().(*types.Struct); !isStruct || p.seen.At(t) != nil {
+	if _, isStruct := t.Underlying().(*types.Struct); !isStruct || p.seen[t] {
 		return
 	}
-	p.seen.Set(t, true)
+	if p.seen == nil {
+		p.seen = make(map[types.Type]bool)
+	}
+	p.seen[t] = true
 	p.types = append(p.types, printerType{t: t, at: at})
 }
 
@@ -778,18 +782,11 @@ func keepPrintingMethods(kept *retention, named *types.Named, site *evidence, de
 			kept.record(m.Origin(), site, detail)
 		}
 	}
-	keepPromotedPrinting(kept, types.NewPointer(named), site, detail, names...)
-}
-
-// keepPromotedPrinting records each of the named methods a value of type t has by
-// promotion, with the embedded fields the call reads, where the formatting
-// machinery may call it.
-func keepPromotedPrinting(kept *retention, t types.Type, site *evidence, detail string, names ...string) {
-	set := types.NewMethodSet(t)
+	set := types.NewMethodSet(types.NewPointer(named))
 	for _, name := range names {
 		if sel := set.Lookup(nil, name); sel != nil {
 			if m, isFunc := sel.Obj().(*types.Func); isFunc && keepsAs(m) {
-				kept.promoted(t, sel, site, detail)
+				kept.promoted(named, sel, site, detail)
 			}
 		}
 	}

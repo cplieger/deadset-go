@@ -1,7 +1,8 @@
 One package that declares String and Error methods no code calls, on value and
 pointer receivers, on a generic type returning its type parameter, on an
-interface, and through an embedded field of a defined struct and of an unnamed
-struct an alias names, beside methods of those names a printer never calls: one
+interface, and through an embedded field of a defined struct, of two identical
+unnamed structs two aliases name, and of two identical unnamed structs two
+fields hold, beside methods of those names a printer never calls: one
 taking a parameter, one returning a number, one declaring a type parameter of
 its own, one named Strings, and GoString and Format methods, which only a
 formatting call's verb asks for. The class retains the first set, with the
@@ -44,6 +45,16 @@ type wrapper struct{ *inner }
 
 type pair = struct{ *inner }
 
+type pair2 = struct{ *inner }
+
+type printer struct{ n int }
+
+func (p printer) String() string { return strconv.Itoa(p.n) }
+
+type left struct{ V struct{ printer } }
+
+type right struct{ V struct{ printer } }
+
 type withParameter int
 
 func (w withParameter) String(base int) string { return strconv.FormatInt(int64(w), base) }
@@ -66,4 +77,9 @@ func (s syntax) GoString() string { return strconv.Itoa(int(s)) }
 
 func (s syntax) Format(f fmt.State, verb rune) { _, _ = f.Write([]byte(strconv.Itoa(int(s)))) }
 
-var _ pair
+var (
+	_ pair
+	_ pair2
+	_ left
+	_ right
+)

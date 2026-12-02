@@ -350,6 +350,10 @@ func TestFormatVerbContractRetainsEveryPrinterMethod(t *testing.T) {
 		qualify("example.com/printers", "inner", "Error"),
 		qualify("example.com/printers", "wrapper", "inner"),
 		qualify("example.com/printers", "pair", "inner"),
+		qualify("example.com/printers", "pair2", "inner"),
+		qualify("example.com/printers", "printer", "String"),
+		qualify("example.com/printers", "left", "V.printer"),
+		qualify("example.com/printers", "right", "V.printer"),
 	)))
 	if got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract); !slices.Equal(got, want) {
 		t.Errorf("FormatVerbContractDetector(%s) retained\n%v\nwant\n%v", archive, got, want)
