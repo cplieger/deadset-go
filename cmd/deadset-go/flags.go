@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,11 @@ type configuredFlags struct {
 	central    *string
 	scope      *string
 	dir        string
+
+	// configRoot is where the repository configuration is looked for when no
+	// document is named for it: the target a named scope document names, which is
+	// the directory analyzed, and the target root otherwise ([configuredFlags.request]).
+	configRoot string
 }
 
 // configuredFlagSet registers the target root and the two configuration
@@ -74,7 +80,7 @@ func optionsOf(verb string) []string {
 // them. The code is vocab.ExitClean on success, and otherwise the verb's code with
 // the message already printed.
 func (f *configuredFlags) resolution(ctx context.Context, stderr io.Writer) (resolved *config.Resolved, code int) {
-	inputs, err := configInputs(ctx, *f.target, *f.repository, *f.central, f.set)
+	inputs, err := configInputs(ctx, cmp.Or(f.configRoot, *f.target), *f.repository, *f.central, f.set)
 	if err != nil {
 		return nil, f.unread(ctx, stderr, err)
 	}
@@ -122,6 +128,12 @@ func (f *configuredFlags) request(ctx context.Context, stderr io.Writer) (req *r
 	if err != nil {
 		return nil, failed(ctx, stderr, err)
 	}
+	if document != "" {
+		if conflict := f.conflictingTarget(resolvedScope.Target.Path); conflict != nil {
+			return nil, f.unread(ctx, stderr, conflict)
+		}
+		f.configRoot = resolvedScope.Target.Path
+	}
 	resolved, code := f.resolution(ctx, stderr)
 	if code != vocab.ExitClean {
 		return nil, code
@@ -131,6 +143,23 @@ func (f *configuredFlags) request(ctx context.Context, stderr io.Writer) (req *r
 		return nil, failed(ctx, stderr, fmt.Errorf("resolve the directory the run was invoked from: %w", err))
 	}
 	return &run.Request{Config: resolved.Config, Provenance: resolved.Provenance, Scope: resolvedScope, ScopeNamed: document != "", RunDir: invoked}, vocab.ExitClean
+}
+
+// conflictingTarget refuses a target the invocation names whose directory is not the
+// one the scope document names as its target: the repository configuration is read
+// from the analyzed target, so the two must agree. A target left at its default is
+// no name.
+func (f *configuredFlags) conflictingTarget(scoped string) error {
+	named := false
+	f.set.Visit(func(held *flag.Flag) { named = named || held.Name == "target" })
+	if !named {
+		return nil
+	}
+	abs, err := filepath.Abs(*f.target)
+	if err != nil || filepath.Clean(abs) == filepath.Clean(scoped) {
+		return nil
+	}
+	return fmt.Errorf("--target names %s and the scope document names %s as the target: name one, or the same directory", abs, scoped)
 }
 
 // parse parses args into the verb's flags, and reads the value of every option

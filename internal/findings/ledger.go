@@ -56,7 +56,14 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 		Allows: func(code vocab.Code) bool {
 			return code.Live() && in.Config.EffectiveSeverity(code) == vocab.Allow
 		},
+		Holds: in.holdsCode,
 	}), findings, nil
+}
+
+// holdsCode reports whether a hold withholds every finding of one code this run: a
+// narrowing kind where a configured root withholds it ([pass.rootWithheld]).
+func (in *pass) holdsCode(code vocab.Code) bool {
+	return in.openConsumers && narrowingCode(code)
 }
 
 // withholding is what keeps one finding out of the report as the ledger reads it: the

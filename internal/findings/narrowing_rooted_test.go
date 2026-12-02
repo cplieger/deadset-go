@@ -9,11 +9,28 @@ import (
 
 // A configuration that roots anything of this analyzer's scheme, a pattern or an
 // exact reference and whether or not it matches a declaration, opens the consumer
-// set: no narrowing finding is reported, so the record naming Local's is dormant
-// rather than in effect or stale, and every other kind reports as before. Without a
-// root, or with an entry of another scheme only, the record is in effect. The stale
-// record on Local names the narrowing finding beside it, withheld by the root where
-// one is configured and by the first ignore entry otherwise.
+// set: no narrowing finding is reported, every narrowing record is dormant whatever
+// it matches (staleRooted), and every other kind reports as before. Without a root,
+// or with an entry of another scheme only, one record is in effect and the others
+// are stale (staleUnrooted). An entry with no scheme or a wildcard scheme is one the
+// Go analysis reads, so it roots the run too.
+// The stale records of narrowing-rooted.txtar. Without a root, every narrowing
+// record but the one in effect is stale: a duplicate, one on a declaration that is
+// gone, and one on each declaration that produces no narrowing finding. Under a
+// root each is dormant, and only the DS1002 record on the live Local is stale.
+var (
+	staleUnrooted = []staleAt{
+		{path: "internal/store/store.go", line: 6, mechanism: "inline", message: "inline directive for DS1501 on <symbol> matches no current finding"},
+		{path: "deadset-ignore.json", line: 10, mechanism: "ignore", message: "ignore entry for DS1501 on <symbol> matches no current finding"},
+		{path: "deadset-ignore.json", line: 16, mechanism: "ignore", message: "ignore entry for DS1501 on <symbol> matches no current finding"},
+		{path: "deadset-ignore.json", line: 22, mechanism: "ignore", message: staleLocal + reportsDS1501 + ", withheld by an ignore entry"},
+		{path: "deadset-baseline.json", line: 4, mechanism: "baseline", message: "baseline row for DS1501 on <symbol> matches no current finding"},
+	}
+	staleRooted = []staleAt{
+		{path: "deadset-ignore.json", line: 22, mechanism: "ignore", message: staleLocal + reportsDS1501 + ", withheld by a configured root"},
+	}
+)
+
 // The stale record on Local and the narrowing finding its message names beside it.
 const (
 	staleLocal    = "ignore entry for DS1002 on <symbol> matches no current finding"
@@ -26,13 +43,15 @@ func TestAConfiguredRootWithholdsEveryNarrowingFinding(t *testing.T) {
 		name     string
 		patterns []string
 		want     []string
-		beside   string
+		stale    []staleAt
 		inEffect int
 	}{
-		{name: "no_configured_root", want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, beside: reportsDS1501 + ", withheld by an ignore entry", inEffect: 1},
-		{name: "another_schemes_root", patterns: []string{"ts://src/a.ts#A"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, beside: reportsDS1501 + ", withheld by an ignore entry", inEffect: 1},
-		{name: "a_pattern_root", patterns: []string{"go://example.com/rooted/internal/store#Re*"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, beside: reportsDS1501 + ", withheld by a configured root"},
-		{name: "an_exact_root_matching_nothing", patterns: []string{"go://example.com/elsewhere#Gone"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, beside: reportsDS1501 + ", withheld by a configured root"},
+		{name: "no_configured_root", want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleUnrooted, inEffect: 1},
+		{name: "another_schemes_root", patterns: []string{"ts://src/a.ts#A"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleUnrooted, inEffect: 1},
+		{name: "a_pattern_root", patterns: []string{"go://example.com/rooted/internal/store#Re*"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleRooted},
+		{name: "a_root_with_no_scheme", patterns: []string{"example.com/elsewhere#Gone"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleRooted},
+		{name: "a_root_with_a_wildcard_scheme", patterns: []string{"g?://example.com/elsewhere#Gone"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleRooted},
+		{name: "an_exact_root_matching_nothing", patterns: []string{"go://example.com/elsewhere#Gone"}, want: []string{"DS1002 go://example.com/rooted/internal/store#unused"}, stale: staleRooted},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,9 +70,8 @@ func TestAConfiguredRootWithholdsEveryNarrowingFinding(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("the findings under roots %v = %v, want %v", tc.patterns, got, tc.want)
 			}
-			want := []staleAt{{path: "deadset-ignore.json", line: 10, mechanism: "ignore", message: staleLocal + tc.beside}}
-			if got := staleOf(result.Stale); !slices.Equal(got, want) {
-				t.Errorf("the stale suppressions under roots %v = %+v, want %+v", tc.patterns, got, want)
+			if got := staleOf(result.Stale); !slices.Equal(got, tc.stale) {
+				t.Errorf("the stale suppressions under roots %v = %+v, want %+v", tc.patterns, got, tc.stale)
 			}
 			if result.InEffect != tc.inEffect {
 				t.Errorf("the records in effect under roots %v = %d, want %d", tc.patterns, result.InEffect, tc.inEffect)

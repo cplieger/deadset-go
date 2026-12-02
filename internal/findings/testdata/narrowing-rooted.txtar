@@ -1,7 +1,11 @@
 An application whose internal package store declares Local, named only in its own
-file, and the unexported function unused, which nothing calls. One ignore entry
-records Local's narrowing finding; a second names DS1002 on Local, which is live,
-so it is stale and its message names what Local's declaration reports.
+file, Shared and Read, which the command uses, and the unexported function unused,
+which nothing calls. Records of the narrowing kinds in every mechanism: an ignore
+entry recording Local's finding, a second naming the same finding, one naming a
+declaration that is gone, an inline directive on Shared and a baseline row on
+Read, which produce no narrowing finding. A last ignore entry names DS1002 on
+Local, which is live, so it is stale and its message names what Local's
+declaration reports.
 
 -- go.mod --
 module example.com/rooted
@@ -13,6 +17,9 @@ package store
 // Local is referenced only inside this file.
 type Local struct{ N int }
 
+//deadset:ignore DS1501 -- the command uses it
+type Shared struct{ N int }
+
 // Read reads the state.
 func Read() int { return Local{N: 1}.N }
 
@@ -22,10 +29,10 @@ package main
 
 import "example.com/rooted/internal/store"
 
-func main() { println(store.Read()) }
+func main() { println(store.Read() + store.Shared{}.N) }
 -- deadset-ignore.json --
 {
-  "description": "One entry recording Local's narrowing finding.",
+  "description": "Records of the narrowing kinds, and one stale record on a live declaration.",
   "ignore": [
     {
       "code": "DS1501",
@@ -34,10 +41,34 @@ func main() { println(store.Read()) }
       "reason": "recorded"
     },
     {
+      "code": "DS1501",
+      "symbol": "go://example.com/rooted/internal/store#Local",
+      "path": "internal/store/store.go",
+      "reason": "recorded twice"
+    },
+    {
+      "code": "DS1501",
+      "symbol": "go://example.com/rooted/internal/store#Gone",
+      "path": "internal/store/store.go",
+      "reason": "names a declaration that is gone"
+    },
+    {
       "code": "DS1002",
       "symbol": "go://example.com/rooted/internal/store#Local",
       "path": "internal/store/store.go",
       "reason": "names a live declaration"
+    }
+  ]
+}
+-- deadset-baseline.json --
+{
+  "description": "One row of a narrowing kind on a declaration the command uses.",
+  "baseline": [
+    {
+      "code": "DS1501",
+      "symbol": "go://example.com/rooted/internal/store#Read",
+      "path": "internal/store/store.go",
+      "reason": "recorded by deadset-go test"
     }
   ]
 }

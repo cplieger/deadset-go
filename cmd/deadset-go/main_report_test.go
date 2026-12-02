@@ -662,18 +662,19 @@ func livenessAbsentRule(t *testing.T) livenessAbsent {
 }
 
 // livenessModule is the fixture the liveness-relation agreement is measured over: a
-// module reporting a code of the Contract's closed list beside codes outside it, a
-// configured root that matches nothing, and an ignore entry the reader refuses, so
-// the finding list holds a subject of every shape the run can report.
+// module reporting a code of the Contract's closed list, a field only written, beside
+// codes outside it, a configured root that matches nothing, and an ignore entry the
+// reader refuses, so the finding list holds a subject of every shape the run can
+// report. The configured root withholds the narrowing kinds, so the list's code is
+// the write-only kind's.
 func livenessModule(t *testing.T) string {
 	t.Helper()
 
 	dir := writeModule(t, map[string]string{
 		"go.mod": "module example.com/app\n\ngo 1.27.1\n",
-		"app.go": "package main\n\nfunc main() { println(Narrower()) }\n\n" +
-			"// Narrower is exported and referenced only inside the package that declares\n" +
-			"// it, so it is live and the export is what the run reports.\n" +
-			"func Narrower() string { return \"n\" }\n\n" +
+		"app.go": "package main\n\nfunc main() {\n\tvar c counter\n\tc.hits = 1\n\tprintln(c.name)\n}\n\n" +
+			"// counter's hits is written and never read, so the write-only kind reports it.\n" +
+			"type counter struct {\n\thits int\n\tname string\n}\n\n" +
 			"// forgotten is what nothing names.\nfunc forgotten() {}\n",
 		repositoryDocument: `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/app#Absent"]}}`,
 	})

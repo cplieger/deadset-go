@@ -531,3 +531,19 @@ func TestExplainListsEachOfTwoReferencesALineDirectiveRendersAtOnePosition(t *te
 		}
 	}
 }
+
+// A narrowing finding a configured root withholds is named by explain, since the
+// report counts it nowhere: the answer says which kind the root withheld.
+func TestExplainNamesANarrowingFindingAConfiguredRootWithholds(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod":                  "module example.com/app\n\ngo 1.27.1\n",
+		"internal/store/store.go": "package store\n\n// Local is named only in this file.\ntype Local struct{ N int }\n\n// Read reads the state.\nfunc Read() int { return Local{N: 1}.N }\n",
+		"main.go":                 "package main\n\nimport \"example.com/app/internal/store\"\n\nfunc main() { println(store.Read()) }\n",
+		repositoryDocument:        `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/elsewhere#Gone"]}}`,
+	})
+	got := runExplain(t, dir, "go://example.com/app/internal/store#Local")
+	if !strings.Contains(got.stdout, "withheld: DS1501 unnecessary-export, by a configured root") {
+		t.Errorf("explain under a configured root printed\n%s\nwant it to name the withheld DS1501\nstderr: %s", got.stdout, got.stderr)
+	}
+}

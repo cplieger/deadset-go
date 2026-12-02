@@ -334,6 +334,11 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 // as suppression.md's refusal table gives a baseline past it, and any other with the
 // failure code.
 func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance) error {
+	release, err := baselineLease(ctx, path)
+	if err != nil {
+		return failure.Wrap(vocab.RunUnwrittenOutput, err)
+	}
+	defer release()
 	held, err := suppress.BaselineRows(path)
 	switch {
 	case errors.Is(err, filesafe.ErrFileTooLarge):
@@ -345,6 +350,29 @@ func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p
 		return core.WriteBaseline(w, recorded, p, core.OtherRows(held, suppress.OwnScheme))
 	})
 }
+
+// baselineLease takes the exclusive lease suppression.md names for a baseline write,
+// on the lock file beside the document at path, its name followed by .lock, so the
+// read of the rows another scheme's writer keeps and the replacement of the document
+// are one step against every other writer that takes it. A platform with no advisory
+// file lock writes without one, as suppression.md states. It returns the release.
+func baselineLease(ctx context.Context, path string) (func(), error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the baseline %s: %w", path, err)
+	}
+	lease, err := filesafe.AcquireLease(ctx, absolute+baselineLockSuffix)
+	switch {
+	case errors.Is(err, errors.ErrUnsupported):
+		return func() {}, nil
+	case err != nil:
+		return nil, fmt.Errorf("take the lease on the baseline %s: %w", path, err)
+	}
+	return func() { _ = lease.Close() }, nil
+}
+
+// baselineLockSuffix follows a baseline document's name to name its lock file.
+const baselineLockSuffix = ".lock"
 
 // verdict names on stderr what the report holds that a reader acts on, and returns
 // the code the Contract's table gives the report.

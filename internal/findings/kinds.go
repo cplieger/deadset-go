@@ -424,8 +424,13 @@ type Result struct {
 	Withheld    []Finding
 	Evaluations []evaluation
 	Stale       []report.StaleSuppression
-	InEffect    int
-	Reasons     int
+
+	// RootWithheld is every narrowing finding a configured root withheld from the
+	// report ([pass.rootWithheld]), which explain names: the report counts none.
+	RootWithheld []Finding
+
+	InEffect int
+	Reasons  int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
@@ -502,9 +507,14 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	slices.SortStableFunc(kept, compare)
 	in.annotate(kept)
 	result := Result{Withheld: withheld, Stale: in.stale(ledger, would)}
-	result.Findings, result.Evaluations = in.evaluate(kept)
-	result.Withheld, _ = in.evaluate(result.Withheld)
+	result.Findings, result.Evaluations = in.evaluate(kept, in.rootPending(skipped, ledger))
+	result.Withheld, _ = in.evaluate(result.Withheld, nil)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
+	for i := range skipped {
+		if skipped[i].byRoot {
+			result.RootWithheld = append(result.RootWithheld, skipped[i])
+		}
+	}
 	in.mint(&result)
 	return result, nil
 }

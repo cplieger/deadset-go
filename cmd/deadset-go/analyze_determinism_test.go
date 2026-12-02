@@ -251,6 +251,9 @@ func TestAnalyzeWritesOnlyTheDocumentsTheInvocationNames(t *testing.T) {
 		}
 		delete(after, path)
 	}
+	// The baseline write takes its lease on the lock file beside the baseline it
+	// names, which suppression.md says is created and never removed.
+	delete(after, "documents.json.baseline"+baselineLockSuffix)
 	if !maps.Equal(before, after) {
 		t.Errorf("the run changed the directory it was invoked from, beyond the documents it named:\n%s",
 			directoryDifference(before, after))

@@ -261,6 +261,10 @@ func writeExplanation(w io.Writer, set *run.Findings, full bool, subject *invent
 		writeLiveness(&held, set, full, subject)
 	}
 	writeNamedElsewhere(&held, set.Result.Findings, subject)
+	if withheld := findingAbout(set.Result.RootWithheld, subject); withheld != nil {
+		fmt.Fprintf(&held, "withheld: %s %s, by a configured root: a target that roots anything reports no narrowing, and a record naming this finding is dormant\n",
+			withheld.Code, withheld.Kind)
+	}
 	_, err = io.WriteString(w, held.String())
 	return err
 }

@@ -3,7 +3,6 @@ package findings
 import (
 	"go/types"
 	"slices"
-	"strings"
 
 	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/facts"
@@ -12,7 +11,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/roots"
 	"github.com/cplieger/deadset-go/v2/internal/scope"
-	"github.com/cplieger/deadset-go/v2/internal/suppress"
+	core "github.com/cplieger/deadset-spec/v8/suppress"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -93,10 +92,12 @@ func newNarrowing(in *pass) *narrowing {
 }
 
 // configuresRoots reports whether the configuration names an entry of roots.patterns
-// in this analyzer's scheme, a pattern or an exact reference.
+// the Go analysis reads, a pattern or an exact reference: the predicate root matching
+// applies ([vocab.ReadsRoot]), so an entry with no scheme or a wildcard in its scheme
+// counts as an entry of the go:// scheme does.
 func configuresRoots(c *config.Config) bool {
 	return c != nil && slices.ContainsFunc(c.Roots.Patterns, func(entry string) bool {
-		return strings.HasPrefix(entry, suppress.OwnScheme)
+		return vocab.ReadsRoot([]vocab.Language{vocab.Go}, entry)
 	})
 }
 
@@ -107,7 +108,26 @@ func configuresRoots(c *config.Config) bool {
 // closed one; the finding is withheld as a hold withholds one, so a record naming it
 // is dormant rather than stale.
 func (in *pass) rootWithheld(found *Finding) bool {
-	return in.openConsumers && (found.Code == vocab.UnnecessaryExport || found.Code == vocab.UnnecessaryExposure)
+	return in.openConsumers && narrowingCode(found.Code)
+}
+
+// rootPending is every narrowing finding of skipped a configured root withheld that
+// a pending evaluation may carry ([pass.evaluate]): one the severity map leaves
+// reported and no record claims, as [pass.reportable] keeps a finding.
+func (in *pass) rootPending(skipped []Finding, ledger *core.Ledger) []Finding {
+	var held []Finding
+	for i := range skipped {
+		found := &skipped[i]
+		if found.byRoot && found.Severity != vocab.Allow && !ledger.Withheld(in.ledgerFinding(found)) {
+			held = append(held, *found)
+		}
+	}
+	return held
+}
+
+// narrowingCode reports whether code is one of the narrowing kinds'.
+func narrowingCode(code vocab.Code) bool {
+	return code == vocab.UnnecessaryExport || code == vocab.UnnecessaryExposure
 }
 
 // driverNamed reports whether a root of kind is one a driver finds by its exported
@@ -384,6 +404,15 @@ func (k *carrierKeys) typeName(object *types.TypeName) {
 // fields keys owner to each exported field of st, and of each struct with no name
 // such a field holds, and each type a field names to that field.
 func (k *carrierKeys) fields(owner *types.TypeName, st *types.Struct) {
+	k.fieldsOnce(owner, st, make(map[*types.Struct]bool))
+}
+
+// fieldsOnce is [carrierKeys.fields] over each struct with no name once per owner.
+func (k *carrierKeys) fieldsOnce(owner *types.TypeName, st *types.Struct, seen map[*types.Struct]bool) {
+	if seen[st] {
+		return
+	}
+	seen[st] = true
 	for field := range st.Fields() {
 		if !field.Exported() {
 			continue
@@ -391,7 +420,7 @@ func (k *carrierKeys) fields(owner *types.TypeName, st *types.Struct) {
 		k.add(owner, field, false)
 		k.names(field, false, field.Type())
 		if inner, unnamed := types.Unalias(field.Type()).(*types.Struct); unnamed {
-			k.fields(owner, inner)
+			k.fieldsOnce(owner, inner, seen)
 		}
 	}
 }
@@ -421,15 +450,18 @@ func exposureOf(carriers map[inventory.SymbolID][]carrier, reach map[inventory.S
 // typeNamesIn adds to held every type of the package at path that t spells, through
 // any composite type, a signature's parameters and results, a type argument and the
 // exported members of a struct or an interface with no name: an unexported member is
-// out of reach of code outside the package.
+// out of reach of code outside the package. It walks each type once, so a type that
+// two parts of t name costs one walk.
 func typeNamesIn(held map[*types.TypeName]bool, path string, t types.Type) {
-	(&typeNameWalk{held: held, path: path}).walk(t)
+	(&typeNameWalk{held: held, path: path, seen: make(map[types.Type]bool)}).walk(t)
 }
 
 // typeNameWalk is one [typeNamesIn] walk.
 type typeNameWalk struct {
-	held map[*types.TypeName]bool
-	path string
+	held   map[*types.TypeName]bool
+	seen   map[types.Type]bool
+	path   string
+	visits int // every type walk descended into, for a test
 }
 
 func (w *typeNameWalk) keep(name *types.TypeName) {
@@ -439,6 +471,11 @@ func (w *typeNameWalk) keep(name *types.TypeName) {
 }
 
 func (w *typeNameWalk) walk(t types.Type) {
+	if w.seen[t] {
+		return
+	}
+	w.seen[t] = true
+	w.visits++
 	switch t := t.(type) {
 	case *types.Alias:
 		w.keep(t.Obj())

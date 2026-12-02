@@ -65,7 +65,7 @@ func TestEvaluatePublishesOneRecordPerOwnSideWithItsState(t *testing.T) {
 	result := computed(t, in, map[vocab.Code]Emitter{vocab.UnreachableExport: unreachableExport})
 
 	all := unevaluated(result)
-	kept, evaluations := mustPass(t, in).evaluate(all)
+	kept, evaluations := mustPass(t, in).evaluate(all, nil)
 	const declaring = "go://example.com/selfcheckedges#"
 	want := []evaluated{
 		{edge: "wire/Event", side: "provides", symbol: declaring + "Event", state: "dead", finding: vocab.UnreachableExport},
@@ -131,7 +131,7 @@ func TestEvaluatePublishesTheFindingAboutTheDeclarationAnEdgeNamesAndNeverAPartO
 
 	p := mustPass(t, in)
 	row, _ := vocab.KindOf(vocab.UnusedParameter)
-	kept, evaluations := p.evaluate(append(unevaluated(result), p.complete(&part, &row)))
+	kept, evaluations := p.evaluate(append(unevaluated(result), p.complete(&part, &row)), nil)
 
 	pending := evaluations[0].Finding
 	if pending == nil || pending.Code != vocab.UnreachableExport {
@@ -170,6 +170,31 @@ func TestEvaluatePublishesANarrowingCandidateWhoseOnlyOutsideReferenceIsAnEdge(t
 	if slices.Contains(namesUnder(kept, vocab.UnnecessaryExport), "Local") {
 		t.Errorf("Evaluate() left the narrowing finding about Local reported, want it published pending: %v",
 			summary(kept))
+	}
+}
+
+// A configured root withholds the narrowing finding, which is no evidence the symbol
+// is live: the side stays dead and carries it pending, so the merge resolves the
+// paired side as it would without the root, and the finding stays out of the report.
+func TestEvaluateKeepsARootWithheldNarrowingCandidateDeadOnItsEdge(t *testing.T) {
+	t.Parallel()
+	resolved := applicationConfig()
+	resolved.Roots.Patterns = []string{"go://example.com/elsewhere#Gone"}
+	in := edged(t, "selfcheck-edges.txtar", resolved)
+	result := computed(t, in, map[vocab.Code]Emitter{vocab.UnnecessaryExport: unnecessaryExport})
+
+	for i := range result.Evaluations {
+		one := result.Evaluations[i]
+		if one.Edge != "wire/Local" {
+			continue
+		}
+		if one.State != stateDead || one.Finding == nil || one.Finding.Code != vocab.UnnecessaryExport {
+			t.Errorf("Evaluate() under a root published %+v for wire/Local, want it dead and carrying the withheld narrowing finding",
+				asNamed(result.Evaluations)[i])
+		}
+	}
+	if slices.Contains(namesUnder(result.Findings, vocab.UnnecessaryExport), "Local") {
+		t.Errorf("a configured root left the narrowing finding about Local reported: %v", summary(result.Findings))
 	}
 }
 

@@ -357,7 +357,7 @@ func TestAnythingTheConfigurationNamesThatMatchesNothingIsReported(t *testing.T)
 			}
 		}
 
-		kept, evaluations := mustPass(t, in).evaluate(nil)
+		kept, evaluations := mustPass(t, in).evaluate(nil, nil)
 		if len(kept) != 0 {
 			t.Errorf("Evaluate() over no finding kept %v, want none", summary(kept))
 		}

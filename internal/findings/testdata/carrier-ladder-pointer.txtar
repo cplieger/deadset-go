@@ -1,0 +1,71 @@
+A package declaring a ladder of 24 aliases, each a struct with no name whose
+two exported fields are pointers to the alias below, and an exported type Top
+holding the top of the ladder twice. Each level names the one below twice, so a
+walk that followed every path would take 2^24 steps.
+
+-- go.mod --
+module example.com/ladder
+
+go 1.27
+-- ladder/ladder.go --
+// Package ladder declares a ladder of aliases.
+package ladder
+
+type L0 = struct{}
+
+type L1 = struct{ A, B *L0 }
+
+type L2 = struct{ A, B *L1 }
+
+type L3 = struct{ A, B *L2 }
+
+type L4 = struct{ A, B *L3 }
+
+type L5 = struct{ A, B *L4 }
+
+type L6 = struct{ A, B *L5 }
+
+type L7 = struct{ A, B *L6 }
+
+type L8 = struct{ A, B *L7 }
+
+type L9 = struct{ A, B *L8 }
+
+type L10 = struct{ A, B *L9 }
+
+type L11 = struct{ A, B *L10 }
+
+type L12 = struct{ A, B *L11 }
+
+type L13 = struct{ A, B *L12 }
+
+type L14 = struct{ A, B *L13 }
+
+type L15 = struct{ A, B *L14 }
+
+type L16 = struct{ A, B *L15 }
+
+type L17 = struct{ A, B *L16 }
+
+type L18 = struct{ A, B *L17 }
+
+type L19 = struct{ A, B *L18 }
+
+type L20 = struct{ A, B *L19 }
+
+type L21 = struct{ A, B *L20 }
+
+type L22 = struct{ A, B *L21 }
+
+type L23 = struct{ A, B *L22 }
+
+type L24 = struct{ A, B *L23 }
+
+// Top holds the top of the ladder.
+type Top struct{ A, B *L24 }
+-- main.go --
+package main
+
+import "example.com/ladder/ladder"
+
+func main() { _ = ladder.Top{} }
