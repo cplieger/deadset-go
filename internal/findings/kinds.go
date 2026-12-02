@@ -223,10 +223,6 @@ type Finding struct {
 	// inventory does not hold: the enclosing declaration's reference names it, as it
 	// names a part, and reference counting inside the body decided it.
 	local bool
-
-	// byRoot marks a narrowing finding a configured root withholds
-	// ([pass.rootWithheld]).
-	byRoot bool
 }
 
 // shape is the shape of one finding's subject, a local declaration being shaped
@@ -425,8 +421,8 @@ type Result struct {
 	Evaluations []evaluation
 	Stale       []report.StaleSuppression
 
-	// RootWithheld is every narrowing finding a configured root withheld from the
-	// report ([pass.rootWithheld]), which explain names: the report counts none.
+	// RootWithheld is every narrowing finding a configured root withheld from
+	// publication ([pass.publish]), which explain names: the report counts none.
 	RootWithheld []Finding
 
 	InEffect int
@@ -507,15 +503,11 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	slices.SortStableFunc(kept, compare)
 	in.annotate(kept)
 	result := Result{Withheld: withheld, Stale: in.stale(ledger, would)}
-	result.Findings, result.Evaluations = in.evaluate(kept, in.rootPending(skipped, ledger))
-	result.Withheld, _ = in.evaluate(result.Withheld, nil)
+	result.Findings, result.Evaluations = in.evaluate(kept)
+	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
-	for i := range skipped {
-		if skipped[i].byRoot {
-			result.RootWithheld = append(result.RootWithheld, skipped[i])
-		}
-	}
 	in.mint(&result)
+	in.publish(&result)
 	return result, nil
 }
 
@@ -594,10 +586,9 @@ func (in *pass) phase(published []vocab.Kind, emitters map[vocab.Code]Emitter) (
 }
 
 // runKind runs one kind's emitter and completes every draft it returned, in the order
-// the emitter returned them, dropping each that falls. A finding a type error skips,
-// or one a configured root withholds ([pass.rootWithheld]), is returned apart: only
-// the record naming it reads it ([pass.decide]); no cap, severity or confidence
-// dial, or report does.
+// the emitter returned them, dropping each that falls. A finding a type error skips
+// is returned apart: only the record naming it reads it ([pass.decide]); no cap,
+// severity or confidence dial, or report does.
 func (in *pass) runKind(emit Emitter, row *vocab.Kind, reported map[string]string) (completed, skipped []Finding, err error) {
 	produced, err := emit(in)
 	if err != nil {
@@ -613,11 +604,6 @@ func (in *pass) runKind(emit Emitter, row *vocab.Kind, reported map[string]strin
 			continue
 		}
 		if in.skips(&found) {
-			skipped = append(skipped, found)
-			continue
-		}
-		if in.rootWithheld(&found) {
-			found.byRoot = true
 			skipped = append(skipped, found)
 			continue
 		}

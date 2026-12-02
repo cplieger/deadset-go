@@ -65,7 +65,7 @@ func TestEvaluatePublishesOneRecordPerOwnSideWithItsState(t *testing.T) {
 	result := computed(t, in, map[vocab.Code]Emitter{vocab.UnreachableExport: unreachableExport})
 
 	all := unevaluated(result)
-	kept, evaluations := mustPass(t, in).evaluate(all, nil)
+	kept, evaluations := mustPass(t, in).evaluate(all)
 	const declaring = "go://example.com/selfcheckedges#"
 	want := []evaluated{
 		{edge: "wire/Event", side: "provides", symbol: declaring + "Event", state: "dead", finding: vocab.UnreachableExport},
@@ -131,7 +131,7 @@ func TestEvaluatePublishesTheFindingAboutTheDeclarationAnEdgeNamesAndNeverAPartO
 
 	p := mustPass(t, in)
 	row, _ := vocab.KindOf(vocab.UnusedParameter)
-	kept, evaluations := p.evaluate(append(unevaluated(result), p.complete(&part, &row)), nil)
+	kept, evaluations := p.evaluate(append(unevaluated(result), p.complete(&part, &row)))
 
 	pending := evaluations[0].Finding
 	if pending == nil || pending.Code != vocab.UnreachableExport {
@@ -170,61 +170,6 @@ func TestEvaluatePublishesANarrowingCandidateWhoseOnlyOutsideReferenceIsAnEdge(t
 	if slices.Contains(namesUnder(kept, vocab.UnnecessaryExport), "Local") {
 		t.Errorf("Evaluate() left the narrowing finding about Local reported, want it published pending: %v",
 			summary(kept))
-	}
-}
-
-// A configured root withholds the narrowing finding, which is no evidence the symbol
-// is live: the side stays dead and carries it pending, so the merge resolves the
-// paired side as it would without the root, and the finding stays out of the report.
-func TestEvaluateKeepsARootWithheldNarrowingCandidateDeadOnItsEdge(t *testing.T) {
-	t.Parallel()
-	resolved := applicationConfig()
-	resolved.Roots.Patterns = []string{"go://example.com/elsewhere#Gone"}
-	in := edged(t, "selfcheck-edges.txtar", resolved)
-	result := computed(t, in, map[vocab.Code]Emitter{vocab.UnnecessaryExport: unnecessaryExport})
-
-	for i := range result.Evaluations {
-		one := result.Evaluations[i]
-		if one.Edge != "wire/Local" {
-			continue
-		}
-		if one.State != stateDead || one.Finding == nil || one.Finding.Code != vocab.UnnecessaryExport {
-			t.Errorf("Evaluate() under a root published %+v for wire/Local, want it dead and carrying the withheld narrowing finding",
-				asNamed(result.Evaluations)[i])
-		}
-	}
-	if slices.Contains(namesUnder(result.Findings, vocab.UnnecessaryExport), "Local") {
-		t.Errorf("a configured root left the narrowing finding about Local reported: %v", summary(result.Findings))
-	}
-}
-
-// A narrowing candidate below the minimum confidence leaves its edge side live
-// whether or not a root is configured: the root withholds no evidence, so the side
-// reads as it does without the root, and the merge resolves the paired side alike.
-func TestEvaluateReadsABelowMinimumNarrowingSideAlikeWithAndWithoutARoot(t *testing.T) {
-	t.Parallel()
-	unseen := func(in *pass) ([]draft, error) {
-		found, err := unnecessaryExport(in)
-		for i := range found {
-			found[i].unseen = true
-		}
-		return found, err
-	}
-	state := func(patterns []string) state {
-		resolved := applicationConfig()
-		resolved.Roots.Patterns = patterns
-		result := computed(t, edged(t, "selfcheck-edges.txtar", resolved), map[vocab.Code]Emitter{vocab.UnnecessaryExport: unseen})
-		for i := range result.Evaluations {
-			if one := result.Evaluations[i]; one.Edge == "wire/Local" {
-				return one.State
-			}
-		}
-		t.Fatalf("Evaluate() under roots %v published no record for wire/Local", patterns)
-		return ""
-	}
-	without, with := state(nil), state([]string{"go://example.com/elsewhere#Gone"})
-	if without != stateLive || with != without {
-		t.Errorf("the wire/Local side reads %q without a root and %q with one, want %q for both: the candidate is below the minimum", without, with, stateLive)
 	}
 }
 
@@ -356,4 +301,80 @@ func TestAnEdgeOnAReferenceDeclaredPerPlatformHoldsEveryDeclaration(t *testing.T
 			}
 		})
 	}
+}
+
+// A configured root changes what is published and nothing the run computes: every
+// edge evaluation, its state and the pending finding it carries with its confidence,
+// is the one the run makes with no root, a reference declared per platform included,
+// and the published findings are the unrooted ones less the narrowing kinds'.
+func TestAConfiguredRootChangesNoEdgeEvaluation(t *testing.T) {
+	t.Parallel()
+	const perPlatformEdges = `{"description": "Two edges on functions declared per platform.", "edges": {
+  "wire/Generated": {"because": "generated", "provides": "go://example.com/perplatform#Generated", "used_by": "ts://@example/web/src/wire.ts#Generated"},
+  "wire/Other": {"because": "generated", "provides": "go://example.com/perplatform#Other", "used_by": "ts://@example/web/src/wire.ts#Other"}}}`
+	platforms := []load.Configuration{
+		{ID: "linux-amd64", OS: "linux", Arch: "amd64"},
+		{ID: "windows-amd64", OS: "windows", Arch: "amd64"},
+	}
+	for _, tc := range []struct {
+		name, archive, edges, edge string
+		configurations             []load.Configuration
+	}{
+		{name: "a_narrowing_candidate_on_an_edge", archive: "selfcheck-edges.txtar", edge: "wire/Local"},
+		{name: "a_reference_declared_per_platform", archive: "selfcheck-edges-per-platform.txtar", edges: perPlatformEdges, edge: "wire/Generated", configurations: platforms},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			run := func(patterns []string) Result {
+				dir := extract(t, tc.archive)
+				if tc.edges != "" {
+					if err := os.WriteFile(filepath.Join(dir, "deadset-edges.json"), []byte(tc.edges), 0o600); err != nil {
+						t.Fatalf("Setup: write the edges document: %v", err)
+					}
+				}
+				resolved := applicationConfig()
+				resolved.Roots.Patterns = patterns
+				in := inputOfDir(t, dir, resolved, Consumers{}, tc.configurations...)
+				declared, err := edges.Read(t.Context(), dir)
+				if err != nil {
+					t.Fatalf("Setup: edges.Read: %v", err)
+				}
+				in.Edges = declared
+				return computed(t, in, packageEmitters())
+			}
+			without, with := run(nil), run([]string{"go://example.com/elsewhere#Gone"})
+
+			gotWith, gotWithout := pendingOf(with.Evaluations), pendingOf(without.Evaluations)
+			if !slices.ContainsFunc(gotWithout, func(s string) bool { return strings.HasPrefix(s, tc.edge+" ") }) {
+				t.Fatalf("the unrooted run published %v, want a record for %s", gotWithout, tc.edge)
+			}
+			if !slices.Equal(gotWith, gotWithout) {
+				t.Errorf("the edge evaluations under a root = %v, want the unrooted run's %v", gotWith, gotWithout)
+			}
+			var want []string
+			for _, code := range summary(without.Findings) {
+				if !strings.HasPrefix(code, string(vocab.UnnecessaryExport)) && !strings.HasPrefix(code, string(vocab.UnnecessaryExposure)) {
+					want = append(want, code)
+				}
+			}
+			if got := summary(with.Findings); !slices.Equal(got, want) {
+				t.Errorf("the findings under a root = %v, want the unrooted run's less the narrowing kinds' %v", got, want)
+			}
+		})
+	}
+}
+
+// pendingOf is every evaluation as edge, side, state, and the pending finding's code
+// and confidence where it carries one.
+func pendingOf(evaluations []evaluation) []string {
+	held := make([]string, 0, len(evaluations))
+	for i := range evaluations {
+		one := &evaluations[i]
+		line := one.Edge + " " + string(one.Side) + " " + string(one.State)
+		if one.Finding != nil {
+			line += " " + string(one.Finding.Code) + " " + string(one.Finding.Confidence)
+		}
+		held = append(held, line)
+	}
+	return held
 }

@@ -1,0 +1,37 @@
+An application whose main package declares the unexported function unused, which
+nothing calls and which calls helper, and kept, which nothing calls either. An
+ignore entry names DS1501 on unused, a code that declaration never reports, and
+another names DS1002 on kept, the code it does report.
+
+-- go.mod --
+module example.com/marks
+
+go 1.27
+-- main.go --
+package main
+
+func main() {}
+
+func unused() int { return helper() }
+
+func helper() int { return 1 }
+
+func kept() int { return 2 }
+-- deadset-ignore.json --
+{
+  "description": "A narrowing record on a dead declaration and a record in effect.",
+  "ignore": [
+    {
+      "code": "DS1501",
+      "symbol": "go://example.com/marks#unused",
+      "path": "main.go",
+      "reason": "names a code the declaration never reports"
+    },
+    {
+      "code": "DS1002",
+      "symbol": "go://example.com/marks#kept",
+      "path": "main.go",
+      "reason": "kept on purpose"
+    }
+  ]
+}

@@ -67,15 +67,16 @@ func (in *pass) holdsCode(code vocab.Code) bool {
 }
 
 // withholding is what keeps one finding out of the report as the ledger reads it: the
-// hold that skipped it, else the dials.
+// type error that skipped it, the configured root that withholds it from publication
+// ([pass.rootWithheld]), else the dials.
 func (in *pass) withholding(one *Finding, skipped bool, least vocab.Class) core.Withholding {
 	switch {
-	case !skipped:
-		return in.dialed.withholding(one, least)
-	case one.byRoot:
+	case skipped:
+		return core.WithheldByTypeError
+	case in.rootWithheld(one):
 		return core.WithheldByConfiguredRoot
 	default:
-		return core.WithheldByTypeError
+		return in.dialed.withholding(one, least)
 	}
 }
 

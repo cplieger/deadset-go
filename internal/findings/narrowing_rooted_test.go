@@ -79,3 +79,42 @@ func TestAConfiguredRootWithholdsEveryNarrowingFinding(t *testing.T) {
 		})
 	}
 }
+
+// A narrowing record a configured root holds dormant keeps nothing live: the dead
+// function it names, and the helper only that function calls, are reported as with
+// no record. Without a root the same record keeps both live and is stale. A record
+// of another code keeps its declaration live and is in effect either way.
+func TestARootHeldNarrowingRecordKeepsNothingLive(t *testing.T) {
+	t.Parallel()
+	const marks = "go://example.com/marks#"
+	for _, tc := range []struct {
+		name     string
+		patterns []string
+		want     []string
+		stale    int
+	}{
+		{name: "no_configured_root", stale: 1},
+		{name: "a_configured_root", patterns: []string{"go://example.com/elsewhere#Gone"}, want: []string{"DS1002 " + marks + "helper", "DS1002 " + marks + "unused"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			resolved := applicationConfig()
+			resolved.Roots.Patterns = tc.patterns
+			result := computed(t, suppressed(t, "narrowing-rooted-marks.txtar", resolved), packageEmitters())
+			var got []string
+			for i := range result.Findings {
+				if f := &result.Findings[i]; f.Code != vocab.StaleSuppression && f.Code.Subject() == vocab.SubjectDeclaration {
+					got = append(got, string(f.Code)+" "+f.Symbol.Ref)
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("the findings under roots %v = %v, want %v", tc.patterns, got, tc.want)
+			}
+			if len(result.Stale) != tc.stale || result.InEffect != 1 {
+				t.Errorf("under roots %v: %d stale and %d in effect, want %d stale and 1 in effect (the record on kept)",
+					tc.patterns, len(result.Stale), result.InEffect, tc.stale)
+			}
+		})
+	}
+}

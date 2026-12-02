@@ -101,31 +101,69 @@ func configuresRoots(c *config.Config) bool {
 	})
 }
 
-// rootWithheld reports whether a configured root withholds one finding: a finding of
-// a narrowing kind, in a run whose configuration roots anything ([configuresRoots]).
-// A configured root states that code outside the analysis uses the target in ways
-// the run does not see, so the consumer set is open, and narrowing advice needs a
-// closed one; the finding is withheld as a hold withholds one, so a record naming it
-// is dormant rather than stale.
+// Seeding is the records whose marks seed liveness ([suppress.Marked]): every record,
+// but a record of a narrowing kind in a run whose configuration roots anything
+// ([configuresRoots]). Such a record is dormant, held for the ledger's accounting
+// alone, so it keeps nothing live: a dead declaration it names is reported as with no
+// record, as suppression.md's mark rule states.
+func Seeding(c *config.Config, records []core.Record) []core.Record {
+	if !configuresRoots(c) {
+		return records
+	}
+	return slices.DeleteFunc(slices.Clone(records), func(r core.Record) bool { return narrowingCode(r.Code) })
+}
+
+// rootWithheld reports whether a configured root withholds one finding from
+// publication: a finding of a narrowing kind, in a run whose configuration roots
+// anything ([configuresRoots]). A configured root states that code outside the
+// analysis uses the target in ways the run does not see, so the consumer set is
+// open, and narrowing advice needs a closed one. The run computes the finding, its
+// component and its edge evaluations as it does with no root, and [pass.publish]
+// removes it from the findings the report carries; a record naming it is dormant.
 func (in *pass) rootWithheld(found *Finding) bool {
 	return in.openConsumers && narrowingCode(found.Code)
 }
 
-// rootPending is every narrowing finding of skipped a configured root withheld that
-// a pending evaluation may carry ([pass.evaluate]): one the run without the root
-// would report, which no dial withholds, the severity dial and the minimum
-// confidence, and no record claims, as [pass.reportable] keeps a finding. Any other
-// leaves its edge side live, as it does with no root.
-func (in *pass) rootPending(skipped []Finding, ledger *core.Ledger) []Finding {
-	least := in.Config.Analysis.MinConfidence
-	var held []Finding
-	for i := range skipped {
-		found := &skipped[i]
-		if found.byRoot && !in.dialed.withholds(found, least) && !ledger.Withheld(in.ledgerFinding(found)) {
-			held = append(held, *found)
+// publish removes from result every finding a configured root withholds
+// ([pass.rootWithheld]), reported or withheld by a dial, into result.RootWithheld,
+// with the listing of every component no remaining finding names. Everything before
+// it, the edge evaluations and the component numbers included, is what the run
+// computes with no root, so a root changes what is published and nothing else; a
+// pending finding an edge evaluation carries stays, since the merge decides the
+// edge with it ([merge.md]'s rooted languages).
+func (in *pass) publish(result *Result) {
+	if !in.openConsumers {
+		return
+	}
+	keep := func(all []Finding) []Finding {
+		kept := all[:0:0]
+		for i := range all {
+			if in.rootWithheld(&all[i]) {
+				result.RootWithheld = append(result.RootWithheld, all[i])
+				continue
+			}
+			kept = append(kept, all[i])
+		}
+		return kept
+	}
+	result.Findings, result.Withheld = keep(result.Findings), keep(result.Withheld)
+	if result.Members == nil {
+		return
+	}
+	named := make(map[string]bool, len(result.Findings)+len(result.Evaluations))
+	for i := range result.Findings {
+		named[result.Findings[i].Component.ID] = true
+	}
+	for i := range result.Evaluations {
+		if pending := result.Evaluations[i].Finding; pending != nil {
+			named[pending.Component.ID] = true
 		}
 	}
-	return held
+	for id := range result.Members {
+		if !named[id] {
+			delete(result.Members, id)
+		}
+	}
 }
 
 // narrowingCode reports whether code is one of the narrowing kinds'.

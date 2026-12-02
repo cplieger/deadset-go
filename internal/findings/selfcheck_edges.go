@@ -42,13 +42,7 @@ type evaluation struct {
 // where the merge resolves it against the paired side. Two edges naming one symbol
 // each get a record carrying the finding, which leaves the list once. A side whose
 // reference several declarations share holds them all ([pass.alternatives]).
-//
-// rooted is every narrowing finding a configured root withholds from the report
-// ([pass.rootPending]). A side naming a symbol that holds no reported finding and
-// one of those is dead and carries it as its pending finding: the withholding is no
-// evidence the symbol is live, so the paired side resolves as it would without the
-// root, and the merge withholds the narrowing finding itself, as merge.md states.
-func (in *pass) evaluate(findings, rooted []Finding) ([]Finding, []evaluation) {
+func (in *pass) evaluate(findings []Finding) ([]Finding, []evaluation) {
 	if in.Edges == nil {
 		return findings, nil
 	}
@@ -70,14 +64,10 @@ func (in *pass) evaluate(findings, rooted []Finding) ([]Finding, []evaluation) {
 	for _, side := range own {
 		record := evaluation{Edge: side.Edge, Side: side.Side, Symbol: side.Symbol, State: stateAbsent}
 		id := in.byRef[side.Symbol]
-		withheld := rootedOf(rooted, id)
 		switch at, reported := held[id]; {
 		case id == "":
 			// The reference names no declaration this run enumerated, so nothing
 			// here can say whether the symbol is live: the merge reports the edge.
-		case !reported && withheld != nil:
-			record.State = stateDead
-			record.Finding = withheld
 		case !reported:
 			record.State = stateLive
 		default:
@@ -101,17 +91,6 @@ func (in *pass) evaluate(findings, rooted []Finding) ([]Finding, []evaluation) {
 		return report.CompareEvaluations(&keyA, &keyB)
 	})
 	return kept, evaluations
-}
-
-// rootedOf is the first finding of rooted about the declaration id, nil where none is.
-func rootedOf(rooted []Finding, id inventory.SymbolID) *Finding {
-	for i := range rooted {
-		if id != "" && rooted[i].id == id {
-			found := rooted[i]
-			return &found
-		}
-	}
-	return nil
 }
 
 // alternatives is, by place in findings, every finding an own side withdraws by
