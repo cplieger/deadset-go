@@ -102,35 +102,6 @@ func (l *Loaded) capRecords(records []specfacts.Binding, caps map[string]facts.C
 	}
 }
 
-// AnswersAGeneratedRPC reports whether a hand-written method of the target answers
-// a generated server or handler interface method, the implementers the facts
-// document names ([Prepared.implementers]).
-func (f *Findings) AnswersAGeneratedRPC() (bool, error) {
-	generated := make(map[string]bool)
-	served := make(map[inventory.SymbolID][]facts.Binding)
-	for i := range f.loads.Len() {
-		one, err := f.loads.At(i)
-		if err != nil {
-			return false, err
-		}
-		held := one.Facts.Generated()
-		for i := range held {
-			generated[held[i].Path] = true
-		}
-		for _, b := range one.Facts.Bindings() {
-			if b.Role == facts.Served && !slices.Contains(served[b.Symbol], b) {
-				served[b.Symbol] = append(served[b.Symbol], b)
-			}
-		}
-	}
-	for _, answering := range f.implementers(served, generated) {
-		if len(answering) > 0 {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // generatedEntries appends the entry of each generated file whose path seen does
 // not hold yet, and records the path there.
 func generatedEntries(held []specfacts.Generated, generated []facts.Generated, seen map[string]bool) []specfacts.Generated {
@@ -338,9 +309,12 @@ type implementerFinding struct {
 // outside test code its search reaches that the report holds none for, hand-written
 // code does not reach, and that are no implementer and no narrowing of a live
 // declaration. Each implementer's component is minted after the report's last
-// (bindings.18).
+// (bindings.18). A target whose configuration names a root the Go analysis reads
+// mints none, so every implementer is live: the root withholds the narrowing
+// findings that would tell a pending finding's declaration from another
+// declaration of its reference, so no dead implementer is published there.
 func (f *Findings) pending(ctx context.Context, s *searches) (map[string]*implementerFinding, error) {
-	if len(s.order) == 0 {
+	if len(s.order) == 0 || findings.ConfiguresRoots(&f.req.Config) {
 		return nil, nil
 	}
 	found, err := f.withoutGenerated(ctx, s)
@@ -355,16 +329,15 @@ func (f *Findings) pending(ctx context.Context, s *searches) (map[string]*implem
 			next = max(next, n)
 		}
 	}
-	all := found.Result.Reportable
 	held := make(map[string]*implementerFinding, len(s.order))
 	for _, ref := range s.order {
-		at := slices.IndexFunc(all, func(one findings.Finding) bool { return one.Symbol.Ref == ref })
+		at := slices.IndexFunc(found.Result.Findings, func(one findings.Finding) bool { return one.Symbol.Ref == ref })
 		if at < 0 {
 			continue
 		}
 		next++
 		component := findings.ComponentID(next)
-		one := &implementerFinding{finding: all[at].Document(), carried: s.carried(all, ref, reported)}
+		one := &implementerFinding{finding: found.Result.Findings[at].Document(), carried: s.carried(found.Result.Findings, ref, reported)}
 		one.finding.Component.ID = component
 		for i := range one.carried {
 			one.carried[i].Component.ID = component
@@ -426,10 +399,9 @@ func (f *Findings) withoutGenerated(ctx context.Context, s *searches) (*Findings
 // reportedFindings is every finding the report names: its findings and each edge
 // evaluation's pending finding.
 func (f *Findings) reportedFindings() []*findings.Finding {
-	reported := f.Result.Reportable
-	all := make([]*findings.Finding, 0, len(reported))
-	for i := range reported {
-		all = append(all, &reported[i])
+	all := make([]*findings.Finding, 0, len(f.Result.Findings))
+	for i := range f.Result.Findings {
+		all = append(all, &f.Result.Findings[i])
 	}
 	for i := range f.Result.Evaluations {
 		if f.Result.Evaluations[i].Finding != nil {

@@ -114,7 +114,7 @@ The rest belong to the invocation and commit nothing to a configuration file:
 - `--report` names the path the JSON report is written to.
 - `--format` names one rendering written beside the report, and repeats. Naming any format replaces the default `text` rendering, so add `--format=text` to keep it.
 - `--template` names the file the template rendering reads. The file holds a template in the contract's [template subset](https://github.com/cplieger/deadset-spec/blob/v8.0.0/contract/grammar/template.md), which runs over the JSON report and names its members as the report spells them. A file that cannot be read or does not parse refuses the invocation with 2 before any analysis, and a rendering that fails exits 3 with the report already written.
-- `--baseline-write` names the path a baseline recording the findings of the target is written to.
+- `--baseline-write` names the path a baseline recording the findings of the target is written to. It is refused with exit code 2 in a target whose configuration names an entry of `roots.patterns` the Go analysis reads ([kinds.md](kinds.md)).
 - `--exit-code=off` writes every document and exits clean.
 
 `print-retained` takes `--mode=production` or `--mode=plain`.

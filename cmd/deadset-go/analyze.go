@@ -107,11 +107,6 @@ type invocation struct {
 	baselineWrite string
 	formats       formatList
 	exitCodeOff   bool
-
-	// rooted marks a run whose configuration names a configured root the Go analysis
-	// reads ([findings.ConfiguresRoots]): its baseline write keeps the narrowing rows
-	// the document holds ([keptRows]).
-	rooted bool
 }
 
 // analyze writes the report of one run and returns the verdict the Contract's
@@ -147,11 +142,7 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 	reporters := &req.Config.Reporters
 	report.Cap(built, reporters.MaxFindings, reporters.BySize)
 
-	recorded, kept, err := asked.baselineRows(ctx, found, self)
-	if errors.Is(err, errRootedImplementerWrite) {
-		fmt.Fprintf(stderr, "deadset-go: %v\n", err)
-		return vocab.ExitUsage
-	}
+	recorded, err := asked.baselineRows(ctx, found, self)
 	if err != nil {
 		return failed(ctx, stderr, err)
 	}
@@ -166,44 +157,33 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 	if err != nil {
 		return failed(ctx, stderr, err)
 	}
-	if err := asked.writeAll(writing, built, facts, recorded, &kept, run.Provenance(self), reporters); err != nil {
+	if err := asked.writeAll(writing, built, facts, recorded, run.Provenance(self), reporters); err != nil {
 		return failed(writing, stderr, err)
 	}
 	return asked.verdict(built, reporters.FailOn, stderr)
 }
 
-// baselineRows is what a baseline write the invocation asked for records, and what
-// it keeps of the document it replaces ([heldRows]); nothing where it asked for
-// none. A rooted write beside a generated RPC implementer is refused
-// ([errRootedImplementerWrite]).
-func (a *invocation) baselineRows(ctx context.Context, found *run.Findings, self *run.Self) ([]core.Recorded, keptRows, error) {
+// baselineRows is what a baseline write the invocation asked for records, and
+// nothing where it asked for none. The document it replaces is read first, so one
+// the write cannot read is refused before anything is written ([readRows]).
+func (a *invocation) baselineRows(ctx context.Context, found *run.Findings, self *run.Self) ([]core.Recorded, error) {
 	if a.baselineWrite == "" {
-		return nil, keptRows{}, nil
+		return nil, nil
 	}
-	if a.rooted {
-		answers, err := found.AnswersAGeneratedRPC()
-		if err != nil {
-			return nil, keptRows{}, err
-		}
-		if answers {
-			return nil, keptRows{}, errRootedImplementerWrite
-		}
+	if _, err := readRows(a.baselineWrite); err != nil {
+		return nil, err
 	}
-	kept, err := heldRows(a.baselineWrite, a.rooted)
+	recorded, err := run.BaselineRows(ctx, found.Prepared, self)
 	if err != nil {
-		return nil, keptRows{}, err
+		return nil, fmt.Errorf("write the baseline: %w", err)
 	}
-	recorded, err := run.BaselineRows(ctx, found.Prepared, self, kept.rooted)
-	if err != nil {
-		return nil, keptRows{}, fmt.Errorf("write the baseline: %w", err)
-	}
-	return recorded, kept, nil
+	return recorded, nil
 }
 
 // writeAll writes the report, its renderings and baseline ([invocation.write]), then
 // the facts document where the invocation asked for one.
-func (a *invocation) writeAll(ctx context.Context, r *report.Report, facts *specfacts.Document, recorded []core.Recorded, kept *keptRows, p core.Provenance, reporters *config.Reporters) error {
-	if err := a.write(ctx, r, reporters, recorded, kept, p); err != nil {
+func (a *invocation) writeAll(ctx context.Context, r *report.Report, facts *specfacts.Document, recorded []core.Recorded, p core.Provenance, reporters *config.Reporters) error {
+	if err := a.write(ctx, r, reporters, recorded, p); err != nil {
 		return err
 	}
 	if facts == nil {
@@ -267,7 +247,10 @@ func analyzeFlags(ctx context.Context, dir string, args []string, stderr io.Writ
 	if len(asked.formats) == 0 {
 		asked.formats = slices.Clone(req.Config.Reporters.Formats)
 	}
-	asked.rooted = findings.ConfiguresRoots(&req.Config)
+	if asked.baselineWrite != "" && findings.ConfiguresRoots(&req.Config) {
+		fmt.Fprintf(stderr, "deadset-go: %v\n", errRootedWrite)
+		return invocation{}, nil, vocab.ExitUsage
+	}
 	if err := asked.distinct(); err != nil {
 		fmt.Fprintf(stderr, "deadset-go: %v\n", err)
 		return invocation{}, nil, vocab.ExitUsage
@@ -363,7 +346,7 @@ func sameFile(a, b string) bool {
 // write writes every document one invocation asked for: the report at the path it
 // named, one rendering per format beside it, and the baseline where it named a path
 // for one. The report is held to the report schema before anything is written.
-func (a *invocation) write(ctx context.Context, r *report.Report, reporters *config.Reporters, recorded []core.Recorded, kept *keptRows, p core.Provenance) error {
+func (a *invocation) write(ctx context.Context, r *report.Report, reporters *config.Reporters, recorded []core.Recorded, p core.Provenance) error {
 	if err := publish(ctx, a.report, func(w io.Writer) error { return report.Encode(w, r) }); err != nil {
 		return err
 	}
@@ -396,41 +379,7 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 	if a.baselineWrite == "" {
 		return nil
 	}
-	return writeBaseline(ctx, a.baselineWrite, recorded, p, kept)
-}
-
-// keptRows is what a baseline write reads of the document it replaces before the
-// write's rounds ([heldRows]). The rows of another scheme are read again when the
-// document is replaced ([writeBaseline]), so a row another analyzer adds while
-// the rounds run is kept.
-type keptRows struct {
-	// rooted is, in a rooted target, every go:// row of a narrowing kind as the
-	// document held it, which every round reads ([run.BaselineRows]), and nil
-	// otherwise.
-	rooted []core.Entry
-
-	// isRooted marks a rooted target, whose write keeps those rows.
-	isRooted bool
-}
-
-// heldRows reads the rows of the baseline at path a write keeps: every row of another
-// scheme, and in a rooted target, one whose configuration names a configured root
-// the Go analysis reads, every go:// row of a narrowing kind too. The root withholds
-// every such finding, so no round records one, and keeping the row keeps its mark
-// (suppression.md). A document it cannot read, a row of either scheme included, is
-// refused before anything is written, so the document stays as it was: one past the
-// Contract's bound with the usage code, as suppression.md's refusal table gives a
-// baseline past it, and any other with the failure code.
-func heldRows(path string, rooted bool) (keptRows, error) {
-	held, err := readRows(path)
-	if err != nil {
-		return keptRows{}, err
-	}
-	kept := keptRows{isRooted: rooted}
-	if rooted {
-		kept.rooted = rootHeldRows(held)
-	}
-	return kept, nil
+	return writeBaseline(ctx, a.baselineWrite, recorded, p)
 }
 
 // readRows is every row of the baseline at path: one past the Contract's bound is
@@ -447,35 +396,26 @@ func readRows(path string) ([]core.Entry, error) {
 	return held, nil
 }
 
-// errRootedImplementerWrite is a baseline write the run refuses: in a target whose
+// errRootedWrite is a baseline write the run refuses: in a target whose
 // configuration names a root the Go analysis reads, a write records no narrowing
-// row, and where a hand-written method answers a generated RPC, the row a write
-// with no root records can be what keeps that implementer's callees live.
-var errRootedImplementerWrite = errors.New("--baseline-write is refused in a target whose configuration names a root the Go analysis reads " +
-	"while a hand-written method answers a generated RPC: such a write records no unnecessary-export or unnecessary-exposure row, " +
-	"and the row a write with no root records can be what keeps the implementer's callees live; write the baseline with no such root, " +
-	"or keep the document as it is")
-
-// errBaselineChanged is a baseline whose go:// narrowing rows changed while a
-// rooted write's rounds read them.
-var errBaselineChanged = errors.New("its go:// unnecessary-export and unnecessary-exposure rows changed while this write ran; run the write again")
+// row, and the row a write with no root records can be what keeps a declaration
+// live for another build configuration or for a binding's implementer.
+var errRootedWrite = errors.New("--baseline-write is refused in a target whose configuration names a root the Go analysis reads: " +
+	"such a write records no unnecessary-export or unnecessary-exposure row, and the row a write with no root records can be what keeps " +
+	"a declaration live; write the baseline with no such root, or keep the document as it is")
 
 // writeBaseline writes the baseline document at path: the rows this write
-// recorded, the rows of another scheme the document holds as it is replaced, and
-// in a rooted target the narrowing rows kept holds, which the document must still
-// hold as its rounds read them. A document past the Contract's bound once written
-// is refused, and the document stays as it was.
-func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance, kept *keptRows) error {
+// recorded and the rows of another scheme the document holds as it is replaced,
+// read then, so a row another analyzer adds while the rounds run is kept. A
+// document past the Contract's bound once written is refused, and the document
+// stays as it was.
+func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance) error {
 	held, err := readRows(path)
 	if err != nil {
 		return err
 	}
-	if kept.isRooted && !sameRows(rootHeldRows(held), kept.rooted) {
-		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("write the baseline %s: %w", path, errBaselineChanged))
-	}
-	rows := slices.Concat(core.OtherRows(held, suppress.OwnScheme), kept.rooted)
 	var encoded bytes.Buffer
-	if err := core.WriteBaseline(&encoded, recorded, p, rows); err != nil {
+	if err := core.WriteBaseline(&encoded, recorded, p, core.OtherRows(held, suppress.OwnScheme)); err != nil {
 		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("render %s: %w", path, err))
 	}
 	if encoded.Len() > vocab.DocumentMaxBytes {
@@ -485,38 +425,6 @@ func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p
 		_, err := w.Write(encoded.Bytes())
 		return err
 	})
-}
-
-// sameRows reports whether two row lists hold the same rows in the same order,
-// each with the same members as it was written. Where a row is written in the
-// document is no member of it, so a document another analyzer reformatted holds
-// the same rows.
-func sameRows(a, b []core.Entry) bool {
-	same := func(x, y *string) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		x, y := &a[i], &b[i]
-		if x.Code != y.Code || x.Symbol != y.Symbol || !same(x.Path, y.Path) || !same(x.Reason, y.Reason) {
-			return false
-		}
-	}
-	return true
-}
-
-// rootHeldRows is every go:// row of held whose code is unnecessary-export or
-// unnecessary-exposure, in document order.
-func rootHeldRows(held []core.Entry) []core.Entry {
-	var rows []core.Entry
-	for i := range held {
-		row := &held[i]
-		if strings.HasPrefix(row.Symbol, suppress.OwnScheme) &&
-			(row.Code == vocab.UnnecessaryExport || row.Code == vocab.UnnecessaryExposure) {
-			rows = append(rows, *row)
-		}
-	}
-	return rows
 }
 
 // verdict names on stderr what the report holds that a reader acts on, and returns

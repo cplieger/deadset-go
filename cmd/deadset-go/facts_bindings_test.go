@@ -346,109 +346,79 @@ func TestFactsPublishEachHandWrittenMethodAnsweringAServerMethodAsAnImplementer(
 	}
 }
 
-// A configured root changes what the report publishes and nothing the facts
-// document carries: an exported function only a dead implementer calls is
-// reported as a narrowing finding, which a root withholds, and the implementer's
-// search must still exclude it and number its components as with no root.
-func TestAConfiguredRootChangesNoBindingFact(t *testing.T) {
-	t.Parallel()
-	written := make(map[bool][]byte)
-	for _, rooted := range []bool{false, true} {
-		dir := protobufModule(t, "var file_v1_ping_proto_rawDesc = "+byteLiteral(pingDescriptor()))
-		grpcFile := filepath.Join(dir, "gen/v1/ping_grpc.pb.go")
-		body, err := os.ReadFile(grpcFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeDocument(t, dir, "gen/v1/ping_grpc.pb.go", string(body)+
-			"\nfunc RegisterPingServiceServer(srv PingServiceServer) { _, _ = srv.Ping(nil) }\n")
-		if err := os.MkdirAll(filepath.Join(dir, "internal/api"), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		writeDocument(t, dir, "internal/api/api.go", "package api\n\nimport v1 \"example.com/app/gen/v1\"\n\n"+
-			"type Server struct{}\n\nfunc (Server) Ping(in *v1.PingRequest) (*v1.PingRequest, error) { Work(); return in, nil }\n\n"+
-			"func Work() {}\n")
-		writeDocument(t, dir, "main.go", "package main\n\nimport (\n\tv1 \"example.com/app/gen/v1\"\n\t\"example.com/app/internal/api\"\n)\n\n"+
-			"func main() { v1.RegisterPingServiceServer(api.Server{}); _ = v1.PingRequest{} }\n")
-		roots := ""
-		if rooted {
-			roots = `, "roots": {"patterns": ["go://example.com/app#main"]}`
-		}
-		writeDocument(t, dir, repositoryDocument, `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible"}`+roots+`}`)
-		factsPath := filepath.Join(sandbox.Dir(t), "facts.json")
-		got := runAnalyze(t, dir, "--facts="+factsPath)
-		if got.code == vocab.ExitUsage || got.code == vocab.ExitFailure {
-			t.Fatalf("analyze --facts = %d, want a verdict\nstderr:\n%s", got.code, got.stderr)
-		}
-		if written[rooted], err = os.ReadFile(factsPath); err != nil {
-			t.Fatal(err)
-		}
-		reportBody, err := os.ReadFile(got.reportPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if narrowed := strings.Contains(string(reportBody), `"DS1501"`); narrowed == rooted {
-			t.Fatalf("rooted %v: the report names DS1501 = %v, want it named only with no root\n%s", rooted, narrowed, reportBody)
-		}
+// rootedImplementerFacts is the facts document of an implementer module under
+// a Go root or with none, each implementer record's state, finding code and
+// carried count as one line.
+func rootedImplementerFacts(t *testing.T, dir string, rooted bool) []string {
+	t.Helper()
+	roots := ""
+	if rooted {
+		roots = `, "roots": {"patterns": ["go://example.com/app#main"]}`
 	}
-	if !bytes.Equal(written[true], written[false]) {
-		t.Errorf("the rooted facts document is\n%s\nwant the unrooted one\n%s", written[true], written[false])
+	writeDocument(t, dir, repositoryDocument, `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible", "configurations": [`+
+		linuxConfiguration+","+windowsConfiguration+`]}`+roots+`}`)
+	facts, _ := analyzeWithFacts(t, dir)
+	var lines []string
+	for _, entry := range facts["bindings"].([]any) {
+		b := entry.(map[string]any)
+		if b["role"] != "implementer" {
+			continue
+		}
+		code := ""
+		if f, ok := b["finding"].(map[string]any); ok {
+			code = f["code"].(string)
+		}
+		carried, _ := b["carried"].([]any)
+		lines = append(lines, fmt.Sprint(b["symbol"], " ", b["state"], " ", code, " ", len(carried)))
+	}
+	return lines
+}
+
+// Under a configured root the Go analysis reads, the facts document names no
+// dead implementer: the root withholds the narrowing findings that tell which
+// declaration of a reference a pending finding is about, so every implementer is
+// live with no pending finding and nothing carried, and the merge has none to
+// promote. The module puts the RPC's Ping in a_windows.go, which the registration
+// calls, and a Ping of another signature in z_linux.go, which a generated init
+// calls and prints; with no root the implementer is dead.
+func TestARootedTargetNamesNoDeadImplementer(t *testing.T) {
+	t.Parallel()
+	dir := platformProtobufModule(t, linuxConfiguration+","+windowsConfiguration)
+	grpcFile := filepath.Join(dir, "gen/v1/ping_grpc.pb.go")
+	body, err := os.ReadFile(grpcFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDocument(t, dir, "gen/v1/ping_grpc.pb.go", string(body)+
+		"\nfunc RegisterPingServiceServer(srv PingServiceServer) { _, _ = srv.Ping(nil) }\n")
+	if err := os.MkdirAll(filepath.Join(dir, "internal/api"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeDocument(t, dir, "internal/api/api.go", "package api\n\n// Server serves.\ntype Server struct{}\n")
+	writeDocument(t, dir, "internal/api/a_windows.go", "package api\n\nimport v1 \"example.com/app/gen/v1\"\n\n"+
+		"// Ping is the RPC's Ping.\nfunc (Server) Ping(in *v1.PingRequest) (*v1.PingRequest, error) { work(); return in, nil }\n\n"+
+		"func work() {}\n\n// Register registers the server.\nfunc Register() { v1.RegisterPingServiceServer(Server{}) }\n")
+	writeDocument(t, dir, "internal/api/z_linux.go", "package api\n\n// Ping is the linux Ping.\nfunc (Server) Ping(n int) int { return n }\n\nfunc Register() {}\n")
+	writeDocument(t, dir, "internal/api/zz_generated_linux.go", "// Code generated by hand-gen. DO NOT EDIT.\n\npackage api\n\nfunc init() { println(Server{}.Ping(1)) }\n")
+	writeDocument(t, dir, "main.go", "package main\n\nimport (\n\tv1 \"example.com/app/gen/v1\"\n\t\"example.com/app/internal/api\"\n)\n\n"+
+		"func main() { api.Register(); _ = v1.PingRequest{} }\n")
+
+	unrooted := rootedImplementerFacts(t, dir, false)
+	if !slices.ContainsFunc(unrooted, func(line string) bool { return strings.Contains(line, " dead ") }) {
+		t.Fatalf("Setup: with no root the implementers are %v, want a dead one", unrooted)
+	}
+	for _, line := range rootedImplementerFacts(t, dir, true) {
+		if !strings.HasSuffix(line, " live  0") {
+			t.Errorf("under a Go root the implementer record is %q, want it live with no finding and nothing carried", line)
+		}
 	}
 }
 
-// The facts document reads the findings in the order the run reports them,
-// before a configured root withholds any, so an implementer with two platform
-// declarations takes its pending finding from the same declaration rooted or not:
-// on linux a Ping of another signature that generated code calls, on windows the
-// RPC's Ping that the registration calls.
-func TestAConfiguredRootKeepsWhichPlatformDeclarationAnImplementerReads(t *testing.T) {
-	t.Parallel()
-	written := make(map[bool][]byte)
-	for _, rooted := range []bool{false, true} {
-		dir := platformProtobufModule(t, linuxConfiguration+","+windowsConfiguration)
-		grpcFile := filepath.Join(dir, "gen/v1/ping_grpc.pb.go")
-		body, err := os.ReadFile(grpcFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeDocument(t, dir, "gen/v1/ping_grpc.pb.go", string(body)+
-			"\nfunc RegisterPingServiceServer(srv PingServiceServer) { _, _ = srv.Ping(nil) }\n")
-		if err := os.MkdirAll(filepath.Join(dir, "internal/api"), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		writeDocument(t, dir, "internal/api/api.go", "package api\n\n// Server serves.\ntype Server struct{}\n")
-		writeDocument(t, dir, "internal/api/a_linux.go", "package api\n\n// Ping is the linux Ping.\nfunc (Server) Ping(n int) int { return n }\n\nfunc Register() {}\n")
-		writeDocument(t, dir, "internal/api/zz_generated_linux.go", "// Code generated by hand-gen. DO NOT EDIT.\n\npackage api\n\nfunc init() { _ = Server{}.Ping(1) }\n")
-		writeDocument(t, dir, "internal/api/z_windows.go", "package api\n\nimport v1 \"example.com/app/gen/v1\"\n\n"+
-			"// Ping is the RPC's Ping.\nfunc (Server) Ping(in *v1.PingRequest) (*v1.PingRequest, error) { return in, nil }\n\n"+
-			"// Register registers the server.\nfunc Register() { v1.RegisterPingServiceServer(Server{}) }\n")
-		writeDocument(t, dir, "main.go", "package main\n\nimport (\n\tv1 \"example.com/app/gen/v1\"\n\t\"example.com/app/internal/api\"\n)\n\n"+
-			"func main() { api.Register(); _ = v1.PingRequest{} }\n")
-		roots := ""
-		if rooted {
-			roots = `, "roots": {"patterns": ["go://example.com/app#main"]}`
-		}
-		writeDocument(t, dir, repositoryDocument, `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible", "configurations": [`+
-			linuxConfiguration+","+windowsConfiguration+`]}`+roots+`}`)
-		factsPath := filepath.Join(sandbox.Dir(t), "facts.json")
-		got := runAnalyze(t, dir, "--facts="+factsPath)
-		if got.code == vocab.ExitUsage || got.code == vocab.ExitFailure {
-			t.Fatalf("rooted %v: analyze --facts = %d, want a verdict\nstderr:\n%s", rooted, got.code, got.stderr)
-		}
-		if written[rooted], err = os.ReadFile(factsPath); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !bytes.Equal(written[true], written[false]) {
-		t.Errorf("the rooted facts document is\n%s\nwant the unrooted one\n%s", written[true], written[false])
-	}
-}
-
-// A rooted baseline write records no narrowing row, so in a target where a
-// hand-written method answers a generated RPC, a row that kept the
-// implementer's callees live with no root could be missing on the next read
-// (main, the registration, Ping, Work and the private inner it calls). The write
-// is refused with the usage code before anything is written; with no root it runs.
+// A rooted baseline write is refused, a target where a hand-written method
+// answers a generated RPC included, where the row a write with no root records
+// keeps the implementer's callees live (main, the registration, Ping, Work and
+// the private inner it calls). The write is refused with the usage code before
+// anything is written; with no root it runs.
 func TestARootedBaselineWriteBesideAGeneratedRPCImplementerIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, rooted := range []bool{false, true} {

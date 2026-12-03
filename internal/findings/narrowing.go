@@ -120,7 +120,6 @@ func (in *pass) rootWithheld(found *Finding) bool {
 // pending finding an edge evaluation carries stays, since the merge decides the
 // edge with it ([merge.md]'s rooted languages).
 func (in *pass) publish(result *Result) {
-	result.Reportable = result.Findings
 	if !in.openConsumers || in.unpublished {
 		return
 	}
