@@ -1,0 +1,26 @@
+One package holding a generic struct that embeds a pointer to an instantiation of
+itself at a larger type argument, which the checker diagnoses as an instantiation
+cycle, beside a valid type with a String method. The analysis finishes and
+retains that String method.
+
+-- go.mod --
+module example.com/expanding
+
+go 1.27.1
+-- main.go --
+package main
+
+import "os"
+
+type bad[T any] struct{ *bad[[]T] }
+
+type ok struct{}
+
+func (ok) String() string { return "ok" }
+
+func main() {
+	if len(os.Args) > 3 {
+		panic(ok{})
+	}
+	var _ bad[int]
+}

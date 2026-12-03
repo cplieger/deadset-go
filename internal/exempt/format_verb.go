@@ -5,13 +5,11 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
-	"iter"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/cplieger/deadset-go/v2/internal/inventory"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
@@ -139,18 +137,17 @@ const printerDetail = "formatted through an interface by the runtime and the sta
 
 // keepEveryPrinter keeps every String and Error method the target and its loaded
 // consumers declare in the form the machinery may call ([keepsAs]), on a type or
-// an interface, each at its own declaration, and every embedded field of a struct
-// type they write through which the struct may gain such a method
-// ([printerSupply]), at the position that writes the type. No use of the value is
-// asked for, so no path by which a value reaches a printer can be missed.
+// an interface, each at its own declaration, and every embedded field whose type
+// may have a method of either name ([printerNames]), at the field's declaration. No use
+// of the value is asked for, so no path by which a value reaches a printer can be
+// missed.
 func (f *formatFlow) keepEveryPrinter() error {
 	in := f.kept.in
 	pkgs := slices.Clone(in.Facts.Packages())
 	for _, consumer := range in.Result.Referencing() {
 		pkgs = append(pkgs, consumer.Packages...)
 	}
-	supply := newPrinterSupply(in.Result.Fset)
-	held := printerTypes{fset: in.Result.Fset}
+	names := newPrinterNames(in.Result.Fset)
 	for _, p := range pkgs {
 		if p.TypesInfo == nil {
 			continue
@@ -158,10 +155,18 @@ func (f *formatFlow) keepEveryPrinter() error {
 		if err := f.keepDeclaredPrinters(p.TypesInfo); err != nil {
 			return err
 		}
-		supply.index(p.TypesInfo)
-		held.addPackage(p.TypesInfo)
+		names.index(p.TypesInfo)
 	}
-	return f.keepPrinterFields(&held, supply)
+	names.close()
+	for _, p := range pkgs {
+		if p.TypesInfo == nil {
+			continue
+		}
+		if err := f.keepPrinterFields(p.TypesInfo, names); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // keepDeclaredPrinters records each String and Error method one package declares,
@@ -184,100 +189,169 @@ func (f *formatFlow) keepDeclaredPrinters(info *types.Info) error {
 	return nil
 }
 
-// keepPrinterFields records, for every struct type held, each embedded field whose
-// type may supply a String or Error method, at the position that writes the type,
-// or at the test file declaring the method where only a test declares one.
-func (f *formatFlow) keepPrinterFields(held *printerTypes, supply *printerSupply) error {
-	for i := range held.types {
-		one := &held.types[i]
-		st, isStruct := one.t.Underlying().(*types.Struct)
-		if !isStruct {
+// keepPrinterFields records each embedded field one package declares whose type
+// has a method named String or Error, at the field's declaration.
+func (f *formatFlow) keepPrinterFields(info *types.Info, names *printerNames) error {
+	for _, obj := range info.Defs {
+		field, isVar := obj.(*types.Var)
+		if !isVar || !field.Embedded() || !names.has(field.Type()) {
 			continue
 		}
-		for field := range st.Fields() {
-			if err := f.keepPrinterField(one, field, supply); err != nil {
-				return err
+		site, err := f.kept.site(field.Pos())
+		if err != nil {
+			return err
+		}
+		f.kept.record(field, &site, printerDetail)
+	}
+	return nil
+}
+
+// printerNames answers whether a type, or a pointer to it, may have a method named
+// String or Error, its own or promoted, by name and whatever the form, so it fails
+// closed. A type declaration of the program has one where any reading of its
+// package declares a method of either name on it, where it is an interface holding
+// one, or where it embeds a type that has one, read to a fixed point over the
+// declarations alone, so an embedding cycle and an expanding instantiation end and
+// no answer depends on the order declarations are read in. A type no read package
+// declares is answered from its method set. A package one check read without the
+// file declaring the method, as a check that left out a file importing "C" does,
+// still supplies it.
+type printerNames struct {
+	fset *token.FileSet
+
+	held       map[string]bool         // keys ([printerNames.key]) of the types that have one
+	declared   map[string]bool         // keys of the type declarations a read package holds
+	embeddedBy map[string][]string     // key of an embedded type, keys of the declarations embedding it
+	outside    map[string]*types.Named // an embedded type a read package may not declare, by key
+}
+
+// newPrinterNames prepares the answers over one file set.
+func newPrinterNames(fset *token.FileSet) *printerNames {
+	return &printerNames{
+		fset: fset, held: make(map[string]bool), declared: make(map[string]bool),
+		embeddedBy: make(map[string][]string), outside: make(map[string]*types.Named),
+	}
+}
+
+// index reads the printer methods, the type declarations and the embedded fields
+// of one package reading.
+func (n *printerNames) index(info *types.Info) {
+	for _, obj := range info.Defs {
+		switch obj := obj.(type) {
+		case *types.Func:
+			n.method(obj)
+		case *types.TypeName:
+			n.declaration(obj)
+		case *types.Var:
+			if obj.Embedded() {
+				n.embedded(obj.Type())
 			}
 		}
 	}
-	return nil
 }
 
-// keepPrinterField records one field of a held struct type where it is embedded and
-// its type may supply a printer method.
-func (f *formatFlow) keepPrinterField(one *printerType, field *types.Var, supply *printerSupply) error {
-	if !field.Embedded() {
-		return nil
+// method holds the receiver type of a method named String or Error.
+func (n *printerNames) method(m *types.Func) {
+	recv := m.Signature().Recv()
+	if recv == nil || (m.Name() != stringMethod && m.Name() != errorMethod) {
+		return
 	}
-	ok, testAt := supply.of(field.Type())
-	if !ok {
-		return nil
+	if named := receiverNamed(recv.Type()); named != nil {
+		n.held[n.key(named.Origin().Obj())] = true
 	}
-	at := one.at
-	if testAt.IsValid() && !one.test {
-		at = testAt
+}
+
+// declaration holds one type declaration and the types its embedded fields supply
+// methods from.
+func (n *printerNames) declaration(obj *types.TypeName) {
+	named, isNamed := obj.Type().(*types.Named)
+	if obj.IsAlias() || !isNamed {
+		return
 	}
-	site, err := f.kept.site(at)
-	if err != nil {
-		return err
+	key := n.key(obj)
+	n.declared[key] = true
+	keys, direct := n.supply(named.Underlying())
+	if direct {
+		n.held[key] = true
 	}
-	f.kept.record(field, &site, printerDetail)
-	return nil
+	for _, embedded := range keys {
+		n.embeddedBy[embedded] = append(n.embeddedBy[embedded], key)
+	}
 }
 
-// printerSupply answers whether a value of a type may have a String or Error method
-// by its own declaration or through embedded fields, by name and whatever the form,
-// so it fails closed. A method any reading of the program declares counts, so a
-// package one check read without the file declaring the method, as a check that
-// left out a file importing "C" does, still supplies it. Each type is answered once.
-type printerSupply struct {
-	fset *token.FileSet
-
-	// declared is, per type declaration, the position of a method of either name
-	// declared in a file that is no test file, else of one a test file declares.
-	declared map[string]printerDecl
-	answers  map[types.Type]printerAnswer
-}
-
-// printerDecl is where a printer method of one type is declared, and whether that
-// is in a test file.
-type printerDecl struct {
-	at   token.Pos
-	test bool
-}
-
-// printerAnswer is one answer of [printerSupply.of], or that one is in progress.
-type printerAnswer struct {
-	testAt     token.Pos
-	ok, asking bool
-}
-
-// newPrinterSupply prepares the answers over one file set.
-func newPrinterSupply(fset *token.FileSet) *printerSupply {
-	return &printerSupply{fset: fset, declared: make(map[string]printerDecl), answers: make(map[types.Type]printerAnswer)}
-}
-
-// index records the printer methods one package declares.
-func (s *printerSupply) index(info *types.Info) {
-	for _, obj := range info.Defs {
-		m, isFunc := obj.(*types.Func)
-		if !isFunc || (m.Name() != stringMethod && m.Name() != errorMethod) {
-			continue
-		}
-		recv := m.Signature().Recv()
-		if recv == nil {
-			continue
-		}
-		named := receiverNamed(recv.Type())
-		if named == nil {
-			continue
-		}
-		key := s.key(named.Origin().Obj())
-		_, test := inventory.IsTestFile(s.fset.Position(m.Pos()).Filename)
-		if held, known := s.declared[key]; !known || (held.test && !test) || (held.test == test && m.Pos() < held.at) {
-			s.declared[key] = printerDecl{at: m.Pos(), test: test}
+// close answers every type no read package declares from its method set, then
+// carries each answer to the declarations embedding the type, until none joins.
+func (n *printerNames) close() {
+	for key, named := range n.outside {
+		if !n.declared[key] && namesPrinter(named.Origin()) {
+			n.held[key] = true
 		}
 	}
+	var queue []string
+	for key, held := range n.held {
+		if held {
+			queue = append(queue, key)
+		}
+	}
+	for len(queue) > 0 {
+		key := queue[0]
+		queue = queue[1:]
+		for _, by := range n.embeddedBy[key] {
+			if !n.held[by] {
+				n.held[by] = true
+				queue = append(queue, by)
+			}
+		}
+	}
+}
+
+// has reports whether an embedded field of type t gives its struct a method of
+// either name. It reads [printerNames.close]'s answers.
+func (n *printerNames) has(t types.Type) bool {
+	keys, direct := n.embedded(t)
+	return direct || slices.ContainsFunc(keys, func(key string) bool { return n.held[key] })
+}
+
+// embedded returns the keys of the defined types an embedded field of type t
+// supplies methods from, read through aliases and a pointer, and whether a type
+// with no name there holds a method of either name itself.
+func (n *printerNames) embedded(t types.Type) (keys []string, direct bool) {
+	t = types.Unalias(t)
+	if pointer, isPointer := t.(*types.Pointer); isPointer {
+		t = types.Unalias(pointer.Elem())
+	}
+	if named, isNamed := t.(*types.Named); isNamed {
+		key := n.key(named.Origin().Obj())
+		if _, known := n.outside[key]; !known {
+			n.outside[key] = named
+		}
+		return []string{key}, false
+	}
+	return n.supply(t.Underlying())
+}
+
+// supply returns, for the underlying type of a declaration or of a type with no
+// name, the keys of the defined types its embedded fields supply methods from, and
+// whether it is an interface holding a method of either name.
+func (n *printerNames) supply(u types.Type) (keys []string, direct bool) {
+	switch u := u.(type) {
+	case *types.Interface:
+		for m := range u.Methods() {
+			if m.Name() == stringMethod || m.Name() == errorMethod {
+				return nil, true
+			}
+		}
+	case *types.Struct:
+		for field := range u.Fields() {
+			if !field.Embedded() {
+				continue
+			}
+			more, holds := n.embedded(field.Type())
+			keys = append(keys, more...)
+			direct = direct || holds
+		}
+	}
+	return keys, direct
 }
 
 // receiverNamed is the defined type T of a receiver of type T or *T, or nil.
@@ -291,148 +365,32 @@ func receiverNamed(t types.Type) *types.Named {
 }
 
 // key names one type declaration across the readings of its package: its package
-// and name at package level, its position in a function body.
-func (s *printerSupply) key(obj *types.TypeName) string {
-	if obj.Pkg() != nil && obj.Parent() == obj.Pkg().Scope() {
+// and name at package level, the universe's name for a predeclared type, and its
+// file and offset in a function body.
+func (n *printerNames) key(obj *types.TypeName) string {
+	switch {
+	case obj.Pkg() == nil:
+		return "universe." + obj.Name()
+	case obj.Parent() == obj.Pkg().Scope():
 		return obj.Pkg().Path() + "." + obj.Name()
 	}
-	at := s.fset.Position(obj.Pos())
+	at := n.fset.PositionFor(obj.Pos(), false)
 	return at.Filename + ":" + strconv.Itoa(at.Offset)
 }
 
-// of reports whether a value of t, or of the type a pointer t points to, may have
-// a String or Error method, and the position of the test file declaring it where
-// only a test declares one. A type met again while its answer is in progress, on an
-// embedding cycle, may supply one, so no answer depends on the order types are
-// asked in.
-func (s *printerSupply) of(t types.Type) (ok bool, testAt token.Pos) {
-	t = types.Unalias(t)
-	if pointer, isPointer := t.(*types.Pointer); isPointer {
-		t = types.Unalias(pointer.Elem())
+// namesPrinter reports whether the method set of a type no read package declares,
+// or of a pointer to it, holds a method named String or Error.
+func namesPrinter(t types.Type) bool {
+	sets := []*types.MethodSet{types.NewMethodSet(t)}
+	if _, isInterface := t.Underlying().(*types.Interface); !isInterface {
+		sets = append(sets, types.NewMethodSet(types.NewPointer(t)))
 	}
-	if held, known := s.answers[t]; known {
-		return held.ok || held.asking, held.testAt
-	}
-	s.answers[t] = printerAnswer{asking: true}
-	answer := s.ask(t)
-	s.answers[t] = answer
-	return answer.ok, answer.testAt
-}
-
-// ask answers [printerSupply.of] for one type read through aliases and a pointer.
-func (s *printerSupply) ask(t types.Type) printerAnswer {
-	if named, isNamed := t.(*types.Named); isNamed {
-		if decl, held := s.declared[s.key(named.Origin().Obj())]; held {
-			if decl.test {
-				return printerAnswer{ok: true, testAt: decl.at}
-			}
-			return printerAnswer{ok: true}
-		}
-		if namesPrinter(named.Methods()) {
-			return printerAnswer{ok: true}
-		}
-	}
-	switch u := t.Underlying().(type) {
-	case *types.Interface:
-		return printerAnswer{ok: namesPrinter(u.Methods())}
-	case *types.Struct:
-		return s.embedded(u)
-	}
-	return printerAnswer{}
-}
-
-// namesPrinter reports whether one method list holds a method named String or
-// Error.
-func namesPrinter(methods iter.Seq[*types.Func]) bool {
-	for m := range methods {
-		if m.Name() == stringMethod || m.Name() == errorMethod {
+	for _, set := range sets {
+		if set.Lookup(nil, stringMethod) != nil || set.Lookup(nil, errorMethod) != nil {
 			return true
 		}
 	}
 	return false
-}
-
-// embedded answers for a struct type through its embedded fields: production
-// supply from any field wins over test supply.
-func (s *printerSupply) embedded(st *types.Struct) printerAnswer {
-	var found printerAnswer
-	for field := range st.Fields() {
-		if !field.Embedded() {
-			continue
-		}
-		ok, testAt := s.of(field.Type())
-		switch {
-		case !ok:
-		case !testAt.IsValid():
-			return printerAnswer{ok: true}
-		case !found.ok:
-			found = printerAnswer{ok: true, testAt: testAt}
-		}
-	}
-	return found
-}
-
-// printerTypes is every struct type a program writes, once per struct the checker
-// made, whose fields are its own, with the earliest position that writes it in a
-// file that is no test file, else in a test file: a declared type, a type
-// expression, an alias's right-hand side and an instantiation among them. A defined
-// struct type and the struct literal of its declaration are one entry, because they
-// share their fields, and two struct types with no name that are written apart are
-// two entries though they are identical, because each has its own fields.
-type printerTypes struct {
-	fset  *token.FileSet
-	index map[*types.Struct]int
-	types []printerType
-}
-
-// printerType is one type, a position that writes it, and whether that position is
-// in a test file.
-type printerType struct {
-	t    types.Type
-	at   token.Pos
-	test bool
-}
-
-// addPackage holds the struct types one package writes.
-func (p *printerTypes) addPackage(info *types.Info) {
-	for id, obj := range info.Defs {
-		if name, isType := obj.(*types.TypeName); isType {
-			p.add(name.Type(), id.Pos())
-		}
-	}
-	for expr, tv := range info.Types {
-		if tv.IsType() {
-			p.add(tv.Type, expr.Pos())
-		}
-	}
-	for id, inst := range info.Instances {
-		p.add(inst.Type, id.Pos())
-	}
-}
-
-// add holds t, read through an alias, where it is a struct type, keeping the
-// position that writes it a production position before a test one and the earlier
-// of two positions of the same kind, so the evidence does not depend on the order
-// the type information is read in.
-func (p *printerTypes) add(t types.Type, at token.Pos) {
-	t = types.Unalias(t)
-	st, isStruct := t.Underlying().(*types.Struct)
-	if !isStruct {
-		return
-	}
-	_, test := inventory.IsTestFile(p.fset.Position(at).Filename)
-	if p.index == nil {
-		p.index = make(map[*types.Struct]int)
-	}
-	i, held := p.index[st]
-	if !held {
-		p.index[st] = len(p.types)
-		p.types = append(p.types, printerType{t: t, at: at, test: test})
-		return
-	}
-	if one := &p.types[i]; (one.test && !test) || (one.test == test && at < one.at) {
-		one.at, one.test = at, test
-	}
 }
 
 // walkCalls records every value a formatting call asks for a string.
@@ -957,13 +915,10 @@ func (f *formatFlow) keepPrinting(named *types.Named, site *evidence, detail str
 // keepPrintingMethods records each of the named methods of one type the formatting
 // machinery calls, in the form it calls it, a method the type has by promotion with
 // the embedded fields the call reads.
-//
-// A method of a generic type is read at the type's instantiation, so it has the
-// form there, and the method recorded is the one the type declares.
 func keepPrintingMethods(kept *retention, named *types.Named, site *evidence, detail string, names ...string) {
-	for m := range named.Methods() {
+	for m := range named.Origin().Methods() {
 		if slices.Contains(names, m.Name()) && printsAs(m) {
-			kept.record(m.Origin(), site, detail)
+			kept.record(m, site, detail)
 		}
 	}
 	set := types.NewMethodSet(types.NewPointer(named))
@@ -976,17 +931,20 @@ func keepPrintingMethods(kept *retention, named *types.Named, site *evidence, de
 	}
 }
 
-// keepsAs reports whether the formatting machinery may call m: m has the form
-// [printsAs] names, or m is a String or Error method taking nothing and returning a
+// keepsAs reports whether the formatting machinery may call m: m declares no type
+// parameters of its own, which would let it satisfy no interface, and has the form
+// [printsAs] names or is a String or Error method taking nothing and returning a
 // value of a type parameter, written through an alias or not, which may have that
 // form at an instantiation. No constraint is read, so the answer fails closed.
 func keepsAs(m *types.Func) bool {
+	sig := m.Signature()
+	if sig.TypeParams().Len() != 0 {
+		return false
+	}
 	if printsAs(m) {
 		return true
 	}
-	sig := m.Signature()
-	if (m.Name() != stringMethod && m.Name() != errorMethod) || sig.TypeParams().Len() != 0 ||
-		sig.Params().Len() != 0 || sig.Results().Len() != 1 {
+	if (m.Name() != stringMethod && m.Name() != errorMethod) || sig.Params().Len() != 0 || sig.Results().Len() != 1 {
 		return false
 	}
 	_, isParam := types.Unalias(sig.Results().At(0).Type()).(*types.TypeParam)
@@ -996,14 +954,8 @@ func keepsAs(m *types.Func) bool {
 // printsAs reports whether m has the signature the formatting machinery calls a
 // method of its name with: String, Error and GoString taking nothing and returning
 // one string, Format taking a fmt.State and a rune and returning nothing.
-//
-// A method declaring type parameters of its own satisfies no interface, so the
-// machinery never calls it.
 func printsAs(m *types.Func) bool {
 	sig := m.Signature()
-	if sig.TypeParams().Len() != 0 {
-		return false
-	}
 	switch m.Name() {
 	case stringMethod, errorMethod, goStringMethod:
 		return sig.Params().Len() == 0 && sig.Results().Len() == 1 &&

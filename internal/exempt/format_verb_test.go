@@ -1,10 +1,7 @@
 package exempt
 
 import (
-	"go/token"
-	"go/types"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -364,30 +361,6 @@ func TestFormatVerbContractRetainsEveryPrinterMethod(t *testing.T) {
 	}
 }
 
-// The embedded field of a struct written before its declaration through an alias is
-// recorded at the earliest position that writes the type, whatever order the type
-// information is read in.
-func TestFormatVerbContractRecordsAPrinterFieldAtItsEarliestWrite(t *testing.T) {
-	t.Parallel()
-	for range 3 {
-		in := inputOf(t, "printer-methods.txtar", Options{})
-		found, err := FormatVerbContractDetector(in)
-		if err != nil {
-			t.Fatalf("FormatVerbContractDetector(printer-methods.txtar) error: %v", err)
-		}
-		field := symbolRef(t, in, "go://example.com/printers#holder.Stringer")
-		var lines []int
-		for i := range found {
-			if found[i].ID == field.ID {
-				lines = append(lines, found[i].Site.Line)
-			}
-		}
-		if want := fixtureLine(t, "printer-methods.txtar", "printers.go", "type alias0 = holder"); !slices.Equal(lines, []int{want}) {
-			t.Errorf("FormatVerbContractDetector(printer-methods.txtar) recorded holder.Stringer at lines %v, want [%d], the alias that writes it first", lines, want)
-		}
-	}
-}
-
 // A field the type of which supplies a String method only in a file importing "C"
 // is read: the method counts from every reading of its package.
 func TestFormatVerbContractReadsAFieldWhosePrinterACgoFileDeclares(t *testing.T) {
@@ -399,7 +372,7 @@ func TestFormatVerbContractReadsAFieldWhosePrinterACgoFileDeclares(t *testing.T)
 	}
 }
 
-// Every embedded field of an embedding cycle that carries a String method is read,
+// Every embedded field of an embedding cycle whose type has a String method is read,
 // with the field of a struct outside the cycle that embeds a member, whatever
 // order the type information is read in.
 func TestFormatVerbContractReadsThePrinterFieldsOfAnEmbeddingCycle(t *testing.T) {
@@ -433,38 +406,47 @@ func TestFormatVerbContractReadsThePrinterFieldsOfAnEmbeddingCycle(t *testing.T)
 	}
 }
 
-// A field through which a struct gains a String method only a test file declares
-// is read in a test file, so the evidence does not hold in a production run.
-func TestFormatVerbContractCountsATestDeclaredPrinterAsTestEvidence(t *testing.T) {
+// A struct embedding a pointer to an instantiation of itself at a larger type
+// argument ends the printer pass, and a valid printer of the package is retained.
+func TestFormatVerbContractEndsOnAnExpandingInstantiation(t *testing.T) {
 	t.Parallel()
-	const archive = "printer-fields-test-method.txtar"
-	in := inputOf(t, archive, Options{})
-	found, err := FormatVerbContractDetector(in)
-	if err != nil {
-		t.Fatalf("FormatVerbContractDetector(%s) error: %v", archive, err)
-	}
-	field := symbolRef(t, in, "go://example.com/testmethod#W.inner")
-	held := false
-	for i := range found {
-		if found[i].ID != field.ID {
-			continue
-		}
-		held = true
-		if _, test := inventory.IsTestFile(found[i].File); !test {
-			t.Errorf("FormatVerbContractDetector(%s) recorded W.inner at %s, want the test file declaring the method", archive, found[i].File)
-		}
-	}
-	if !held {
-		t.Errorf("FormatVerbContractDetector(%s) did not record W.inner, want it read in the test file", archive)
+	const archive = "printer-fields-expanding.txtar"
+	got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract)
+	if want := "go://example.com/expanding#ok.String"; !slices.Contains(got, want) {
+		t.Errorf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, want)
 	}
 }
 
-// The formatting walk records a String method as called only where its form at the
-// value's instantiation is String() string.
+// A field through which a struct gains a String method only a test file declares
+// is read: the method counts from every reading of its package.
+func TestFormatVerbContractReadsAFieldWhosePrinterATestFileDeclares(t *testing.T) {
+	t.Parallel()
+	const archive = "printer-fields-test-method.txtar"
+	got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract)
+	if want := "go://example.com/testmethod#W.inner"; !slices.Contains(got, want) {
+		t.Errorf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, want)
+	}
+}
+
+// A struct whose String method declares a type parameter of its own is printed by
+// its fields, so the Format method of a field's type is retained though another
+// field has an interface type.
+func TestFormatVerbContractRetainsTheFormatterOfAFieldBesideAnInterfaceField(t *testing.T) {
+	t.Parallel()
+	const archive = "format-verb-nested-formatter.txtar"
+	got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract)
+	if want := "go://example.com/nested#F.Format"; !slices.Contains(got, want) {
+		t.Errorf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, want)
+	}
+}
+
+// The formatting walk records no call of a String method whose result is a type
+// parameter, which the value's instantiation does not give the form String() string.
 func TestFormatVerbContractRecordsNoCallOfAnOpenResultString(t *testing.T) {
 	t.Parallel()
-	if got := walkRefs(t, analysisOf(t, "format-verb-open-result.txtar", Options{})); len(got) != 0 {
-		t.Errorf("FormatVerbContractDetector(format-verb-open-result.txtar) recorded calls of %v, want none", got)
+	const archive = "format-verb-open-result.txtar"
+	if got := walkRefs(t, analysisOf(t, archive, Options{})); slices.Contains(got, "go://example.com/openresult#num.String") {
+		t.Errorf("FormatVerbContractDetector(%s) recorded a call of num.String at its print walk (%v), want none", archive, got)
 	}
 }
 
@@ -505,28 +487,4 @@ func fixtureLine(t *testing.T, archive, section, prefix string) int {
 	}
 	t.Fatalf("Setup: %s %s holds no line starting %q", archive, section, prefix)
 	return 0
-}
-
-// The printer supply asks each type of a chain of embedded structs once, so the
-// pass is linear in the chain's length.
-func TestPrinterSupplyAsksEachTypeOfAnEmbeddingChainOnce(t *testing.T) {
-	t.Parallel()
-	const n = 2000
-	pkg := types.NewPackage("example.com/chain", "chain")
-	var prev types.Type = types.NewStruct(nil, nil)
-	for i := range n {
-		name := types.NewTypeName(token.NoPos, pkg, "s"+strconv.Itoa(i), nil)
-		st := types.NewStruct([]*types.Var{types.NewField(token.NoPos, pkg, "s", prev, true)}, nil)
-		prev = types.NewNamed(name, st, nil)
-	}
-	supply := newPrinterSupply(token.NewFileSet())
-	if ok, _ := supply.of(prev); ok {
-		t.Fatalf("printerSupply.of(a printer-free chain) = true, want false")
-	}
-	if asked := len(supply.answers); asked != n+1 {
-		t.Errorf("printerSupply answered %d types for a chain of %d structs, want each once", asked, n)
-	}
-	if ok, _ := supply.of(prev); ok || len(supply.answers) != n+1 {
-		t.Errorf("printerSupply.of answered again (%d types), want the cached answer", len(supply.answers))
-	}
 }

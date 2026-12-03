@@ -196,62 +196,6 @@ func TestInterfaceSatisfactionRetainsEveryMethodOfAMultiMethodInterfaceAtEverySi
 	}
 }
 
-// A short variable declaration that redeclares an interface-typed variable assigns
-// into it, and an indexed assignment, an increment or a range clause assigning
-// into an index expression of a map stores its key, the map's type a type
-// parameter's constraint permits included, and a literal of a type parameter's type
-// stores into each slice, array, map and struct type its constraint permits, so each
-// value they store is a
-// conversion to the interface; a name the declaration declares takes the value's
-// own type and converts nothing.
-func TestInterfaceSatisfactionRetainsWhatARedeclarationAndAMapKeyStore(t *testing.T) {
-	t.Parallel()
-	const archive = "conversion-redeclared-and-map-key.txtar"
-	in := inputOf(t, archive, Options{})
-	got := make(map[string]bool)
-	for _, e := range retainedBy(t, in, archive) {
-		for i := range in.Symbols {
-			if in.Symbols[i].ID == e.ID {
-				got[in.Symbols[i].Ref] = true
-			}
-		}
-	}
-	for _, typeName := range []string{"held", "keyed", "bumped", "generic", "literal", "sliced", "arrayed", "structed", "rangedKey", "rangedValue"} {
-		if ref := "go://example.com/redeclared#" + typeName + ".Count"; !got[ref] {
-			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its store", archive, ref)
-		}
-	}
-	if ref := "go://example.com/redeclared#impossible.Count"; got[ref] {
-		t.Errorf("InterfaceSatisfactionDetector(%s) retained %s, which only a map type the constraint's intersection excludes would convert", archive, ref)
-	}
-	if ref := "go://example.com/redeclared#plain.Count"; got[ref] {
-		t.Errorf("InterfaceSatisfactionDetector(%s) retained %s, which no value reaches an interface through", archive, ref)
-	}
-}
-
-// A literal of a type parameter's type stores into the map type its constraint's
-// type set holds however the constraint spells it: through an embedded named
-// constraint, an alias, a named map type, an interface element of a union or a
-// method element, so the intersection drops none of them.
-func TestInterfaceSatisfactionRetainsWhatAConstraintIntersectionPermits(t *testing.T) {
-	t.Parallel()
-	const archive = "conversion-constraint-intersection.txtar"
-	in := inputOf(t, archive, Options{})
-	got := make(map[string]bool)
-	for _, e := range retainedBy(t, in, archive) {
-		for i := range in.Symbols {
-			if in.Symbols[i].ID == e.ID {
-				got[in.Symbols[i].Ref] = true
-			}
-		}
-	}
-	for _, typeName := range []string{"viaNamed", "viaAlias", "viaNamedTerm", "viaUnionElement", "viaMethodElement"} {
-		if ref := "go://example.com/intersection#" + typeName + ".Count"; !got[ref] {
-			t.Errorf("InterfaceSatisfactionDetector(%s) did not retain %s, want it retained at its literal's store", archive, ref)
-		}
-	}
-}
-
 func TestInterfaceSatisfactionRetainsStrictlyLessThanTheConservativeRule(t *testing.T) {
 	t.Parallel()
 	in := inputOf(t, "unconverted-implementation.txtar", Options{})

@@ -1,0 +1,26 @@
+One package that prints a struct whose String method declares a type parameter
+of its own, so fmt prints the struct's fields, one of them a value of a type with
+a Format method fmt calls and one of an interface type. The Format method is
+retained.
+
+-- go.mod --
+module example.com/nested
+
+go 1.27.1
+-- nested.go --
+package nested
+
+import "fmt"
+
+type F struct{}
+
+func (F) Format(s fmt.State, _ rune) { fmt.Fprint(s, "formatted") }
+
+type R struct {
+	A F
+	X any
+}
+
+func (R) String[P any]() string { return "r" }
+
+func Run() { fmt.Println(R{}) }

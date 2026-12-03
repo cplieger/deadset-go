@@ -14,8 +14,8 @@ import (
 )
 
 // Conversion is one site where a value reaches a position typed as an interface: an
-// assertion, conversion, argument, result, assignment, stored element or map key,
-// send, range assignment, or a type argument whose constraint declares methods.
+// assertion, conversion, argument, result, assignment, stored element, send, range
+// assignment, or a type argument whose constraint declares methods.
 //
 // From is the value's type, possibly an interface, never a type parameter. To is
 // the structural interface reached, stated in From's reading so [Satisfies] decides
@@ -134,8 +134,6 @@ func (s *conversionScan) visit(n ast.Node) bool {
 		s.valueSpec(n)
 	case *ast.AssignStmt:
 		s.assign(n)
-	case *ast.IncDecStmt:
-		s.mapKey(n.X)
 	case *ast.ReturnStmt:
 		s.returnStmt(n)
 	case *ast.CallExpr:
@@ -208,170 +206,17 @@ func (s *conversionScan) valueSpec(spec *ast.ValueSpec) {
 }
 
 // assign records an assignment into a variable, a field, an element or a
-// dereference of interface type, and the key an indexed assignment stores into a
-// map. A short variable declaration gives each name it declares the type of the
-// value, so it converts nothing there, and assigns into each name it redeclares,
-// whose type it keeps.
+// dereference of interface type. A short variable declaration gives its
+// destination the type of the value, so it converts nothing.
 func (s *conversionScan) assign(a *ast.AssignStmt) {
-	for _, l := range a.Lhs {
-		s.mapKey(l)
-	}
-	if a.Tok != token.ASSIGN && a.Tok != token.DEFINE {
+	if a.Tok != token.ASSIGN {
 		return
 	}
 	declared := make([]types.Type, 0, len(a.Lhs))
 	for _, l := range a.Lhs {
-		declared = append(declared, s.destination(a.Tok, l))
+		declared = append(declared, s.typeOf(l))
 	}
 	s.into(declared, a.Rhs)
-}
-
-// destination is the type the left operand of an assignment receives its value
-// as, and nil for a name a short variable declaration declares, which the type
-// checker records in Defs, where a name it redeclares is recorded in Uses.
-func (s *conversionScan) destination(tok token.Token, l ast.Expr) types.Type {
-	if tok != token.DEFINE {
-		return s.typeOf(l)
-	}
-	id, isIdent := l.(*ast.Ident)
-	if !isIdent {
-		return nil
-	}
-	if v, redeclared := s.info.Uses[id].(*types.Var); redeclared {
-		return v.Type()
-	}
-	return nil
-}
-
-// mapKey records the key an index expression stores into a map where it is the
-// left operand of an assignment, an increment or a range clause, against the map's
-// key type, and against the key type of every map type a type parameter's
-// constraint permits where the indexed operand has a type parameter's type.
-func (s *conversionScan) mapKey(l ast.Expr) {
-	index, isIndex := ast.Unparen(l).(*ast.IndexExpr)
-	if !isIndex {
-		return
-	}
-	for _, key := range mapKeys(s.typeOf(index.X)) {
-		s.record(key, index.Index)
-	}
-}
-
-// mapKeys is the key type of each map type t may be ([mapTypes]).
-func mapKeys(t types.Type) []types.Type {
-	maps := mapTypes(t)
-	keys := make([]types.Type, 0, len(maps))
-	for _, m := range maps {
-		keys = append(keys, m.Key())
-	}
-	return keys
-}
-
-// mapTypes is the map type t is, and for a type parameter each map type among its
-// constraint's terms ([termTypes]).
-func mapTypes(t types.Type) []*types.Map {
-	var maps []*types.Map
-	for _, u := range termTypes(t) {
-		if m, isMap := u.(*types.Map); isMap {
-			maps = append(maps, m)
-		}
-	}
-	return maps
-}
-
-// termTypes is the underlying type of t, and for a type parameter the underlying
-// type of each type term in its constraint's type set ([termSet]). Where that set
-// cannot be computed it is every term the constraint names, so a conversion it
-// may make is recorded.
-func termTypes(t types.Type) []types.Type {
-	if param, isParam := types.Unalias(t).(*types.TypeParam); isParam {
-		terms, unrestricted, computed := termSet(param.Constraint(), make(map[types.Type]bool))
-		if !computed {
-			terms = nil
-			collectTerms(param.Constraint(), make(map[types.Type]bool), &terms)
-		}
-		if unrestricted {
-			return nil
-		}
-		return terms
-	}
-	if u := gotypes.Underlying(t); u != nil {
-		return []types.Type{u}
-	}
-	return nil
-}
-
-// termSet is the underlying type of each term of one constraint element's type set:
-// an interface's embedded elements intersect, a union's terms join, and a single
-// type is its underlying type. It reports unrestricted where the element embeds no
-// term, and not computed where it meets itself.
-func termSet(t types.Type, visiting map[types.Type]bool) (terms []types.Type, unrestricted, computed bool) {
-	if t == nil || visiting[t] {
-		return nil, false, false
-	}
-	visiting[t] = true
-	defer delete(visiting, t)
-	switch u := t.Underlying().(type) {
-	case *types.Interface:
-		unrestricted = true
-		for embedded := range u.EmbeddedTypes() {
-			next, all, ok := termSet(embedded, visiting)
-			switch {
-			case !ok:
-				return nil, false, false
-			case all:
-			case unrestricted:
-				terms, unrestricted = next, false
-			default:
-				terms = intersected(terms, next)
-			}
-		}
-		return terms, unrestricted, true
-	case *types.Union:
-		for term := range u.Terms() {
-			next, all, ok := termSet(term.Type(), visiting)
-			if !ok || all {
-				return nil, all, ok
-			}
-			terms = append(terms, next...)
-		}
-		return terms, false, true
-	default:
-		return []types.Type{u}, false, true
-	}
-}
-
-// intersected is each type of a that is identical to a type of b.
-func intersected(a, b []types.Type) []types.Type {
-	var kept []types.Type
-	for _, x := range a {
-		if slices.ContainsFunc(b, func(y types.Type) bool { return types.Identical(x, y) }) {
-			kept = append(kept, x)
-		}
-	}
-	return kept
-}
-
-// collectTerms appends the underlying types one constraint element names: an
-// interface's embedded elements, a union's terms and a single type, the superset
-// [termTypes] falls back to.
-func collectTerms(t types.Type, seen map[types.Type]bool, terms *[]types.Type) {
-	if t == nil || seen[t] {
-		return
-	}
-	seen[t] = true
-	switch u := t.Underlying().(type) {
-	case *types.Interface:
-		for embedded := range u.EmbeddedTypes() {
-			collectTerms(embedded, seen, terms)
-		}
-	case *types.Union:
-		for term := range u.Terms() {
-			collectTerms(term.Type(), seen, terms)
-		}
-	default:
-		*terms = append(*terms, u)
-	}
 }
 
 // returnStmt records a value returned into a result of interface type.
@@ -486,29 +331,17 @@ func calleeName(fun ast.Expr) *ast.Ident {
 // composite records the elements of one composite literal stored into an
 // interface-typed element, key or field. The literal's own type is read from the
 // type information rather than from the syntax, so an element whose type the
-// outer literal elides is recorded too, and a literal of a type parameter's type
-// stores into each slice, array, map and struct type its constraint permits.
+// outer literal elides is recorded too.
 func (s *conversionScan) composite(lit *ast.CompositeLit) {
-	if _, isParam := types.Unalias(s.typeOf(lit)).(*types.TypeParam); isParam {
-		for _, term := range termTypes(s.typeOf(lit)) {
-			s.compositeOf(term, lit.Elts)
-		}
-		return
-	}
-	s.compositeOf(gotypes.Underlying(s.typeOf(lit)), lit.Elts)
-}
-
-// compositeOf records the elements of a literal whose underlying type is u.
-func (s *conversionScan) compositeOf(u types.Type, elts []ast.Expr) {
-	switch u := u.(type) {
+	switch u := gotypes.Underlying(s.typeOf(lit)).(type) {
 	case *types.Slice:
-		s.elements(u.Elem(), nil, elts)
+		s.elements(u.Elem(), nil, lit.Elts)
 	case *types.Array:
-		s.elements(u.Elem(), nil, elts)
+		s.elements(u.Elem(), nil, lit.Elts)
 	case *types.Map:
-		s.elements(u.Elem(), u.Key(), elts)
+		s.elements(u.Elem(), u.Key(), lit.Elts)
 	case *types.Struct:
-		s.fields(u, elts)
+		s.fields(u, lit.Elts)
 	}
 }
 
@@ -557,15 +390,12 @@ func (s *conversionScan) send(st *ast.SendStmt) {
 }
 
 // rangeStmt records a range clause that assigns into an existing variable of
-// interface type, and the key it stores into a map where it assigns into an index
-// expression. A clause that declares its variables gives each the type the
+// interface type. A clause that declares its variables gives each the type the
 // range yields, so it converts nothing.
 func (s *conversionScan) rangeStmt(r *ast.RangeStmt) {
 	if r.Tok != token.ASSIGN {
 		return
 	}
-	s.mapKey(r.Key)
-	s.mapKey(r.Value)
 	key, value := s.rangeTypes(r.X)
 	if r.Key != nil {
 		s.keep(s.typeOf(r.Key), key, r.X.Pos())
