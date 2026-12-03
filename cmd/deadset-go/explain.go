@@ -274,16 +274,18 @@ func writeExplanation(w io.Writer, set *run.Findings, full bool, subject *invent
 		fmt.Fprintf(&held, "withheld: %s %s, by a configured root: a target whose configuration names a root the Go analysis reads reports no narrowing, and a record naming this finding is dormant\n",
 			withheld.Code, withheld.Kind)
 	}
-	writeDormant(&held, dormantBound(set.Result.Dormant, subject.ID))
+	writeDormant(&held, dormantOf(set.Result.Dormant, subject))
 	_, err = io.WriteString(w, held.String())
 	return err
 }
 
-// dormantBound is every dormant record bound to the declaration id, in reading order.
-func dormantBound(dormant []findings.DormantRecord, id inventory.SymbolID) []findings.DormantRecord {
+// dormantOf is every dormant record about the subject, in reading order: one bound
+// to its declaration, and one bound to none that names its reference, as a row
+// whose path names the file the declaration moved from does.
+func dormantOf(dormant []findings.DormantRecord, subject *inventory.Symbol) []findings.DormantRecord {
 	var held []findings.DormantRecord
 	for i := range dormant {
-		if dormant[i].Bound == id {
+		if dormant[i].Bound == subject.ID || dormant[i].Bound == "" && dormant[i].Symbol == subject.Ref {
 			held = append(held, dormant[i])
 		}
 	}

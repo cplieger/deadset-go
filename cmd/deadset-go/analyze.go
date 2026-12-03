@@ -18,6 +18,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/findings"
 	"github.com/cplieger/deadset-go/v2/internal/jsondoc"
 	"github.com/cplieger/deadset-go/v2/internal/run"
+	"github.com/cplieger/deadset-go/v2/internal/scope"
 	"github.com/cplieger/deadset-go/v2/internal/suppress"
 	specfacts "github.com/cplieger/deadset-spec/v8/facts"
 	"github.com/cplieger/deadset-spec/v8/render"
@@ -242,6 +243,10 @@ func analyzeFlags(ctx context.Context, dir string, args []string, stderr io.Writ
 		asked.formats = slices.Clone(req.Config.Reporters.Formats)
 	}
 	asked.rooted = findings.ConfiguresRoots(&req.Config)
+	if err := asked.distinct(); err != nil {
+		fmt.Fprintf(stderr, "deadset-go: %v\n", err)
+		return invocation{}, nil, vocab.ExitUsage
+	}
 	if err := asked.read(ctx, *templatePath); err != nil {
 		return invocation{}, nil, flags.unread(ctx, stderr, err)
 	}
@@ -299,6 +304,37 @@ func (a *invocation) read(ctx context.Context, templatePath string) error {
 	return nil
 }
 
+// distinct refuses an invocation naming one file for two of the documents it
+// writes: the report, each rendering beside it, the baseline and the facts
+// document, so no document is written over another.
+func (a *invocation) distinct() error {
+	type destination struct{ what, path string }
+	written := []destination{{"--report", a.report}}
+	for _, format := range a.formats {
+		written = append(written, destination{"the " + string(format) + " rendering", a.report + renderings[format]})
+	}
+	if a.baselineWrite != "" {
+		written = append(written, destination{"--baseline-write", a.baselineWrite})
+	}
+	if a.facts != "" {
+		written = append(written, destination{"--facts", a.facts})
+	}
+	for i := range written {
+		for j := i + 1; j < len(written); j++ {
+			if sameFile(written[i].path, written[j].path) {
+				return fmt.Errorf("%s and %s name one file, %s: name a file for each", written[i].what, written[j].what, written[j].path)
+			}
+		}
+	}
+	return nil
+}
+
+// sameFile reports whether a and b name one file, which need not exist yet: one
+// entry of one directory where both resolve ([scope.SameEntry]).
+func sameFile(a, b string) bool {
+	return a != "" && b != "" && scope.SameEntry(a, b)
+}
+
 // write writes every document one invocation asked for: the report at the path it
 // named, one rendering per format beside it, and the baseline where it named a path
 // for one. The report is held to the report schema before anything is written.
@@ -338,16 +374,18 @@ func (a *invocation) write(ctx context.Context, r *report.Report, reporters *con
 	return writeBaseline(ctx, a.baselineWrite, recorded, p, kept)
 }
 
-// keptRows is what a baseline write keeps of the document it replaces, read once
-// before the write's rounds ([heldRows]).
+// keptRows is what a baseline write reads of the document it replaces before the
+// write's rounds ([heldRows]). The rows of another scheme are read again when the
+// document is replaced ([writeBaseline]), so a row another analyzer adds while
+// the rounds run is kept.
 type keptRows struct {
-	// others is every row of another scheme, as the document held it.
-	others []core.Entry
-
 	// rooted is, in a rooted target, every go:// row of a narrowing kind as the
 	// document held it, which every round reads ([run.BaselineRows]), and nil
 	// otherwise.
 	rooted []core.Entry
+
+	// isRooted marks a rooted target, whose write keeps those rows.
+	isRooted bool
 }
 
 // heldRows reads the rows of the baseline at path a write keeps: every row of another
@@ -359,27 +397,76 @@ type keptRows struct {
 // Contract's bound with the usage code, as suppression.md's refusal table gives a
 // baseline past it, and any other with the failure code.
 func heldRows(path string, rooted bool) (keptRows, error) {
-	held, err := suppress.BaselineRows(path)
-	switch {
-	case errors.Is(err, filesafe.ErrFileTooLarge):
-		return keptRows{}, fmt.Errorf("read back the rows %s holds: %w", path, err)
-	case err != nil:
-		return keptRows{}, failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("read back the rows %s holds: %w", path, err))
+	held, err := readRows(path)
+	if err != nil {
+		return keptRows{}, err
 	}
-	kept := keptRows{others: core.OtherRows(held, suppress.OwnScheme)}
+	kept := keptRows{isRooted: rooted}
 	if rooted {
 		kept.rooted = rootHeldRows(held)
 	}
 	return kept, nil
 }
 
-// writeBaseline writes the baseline document at path: the rows this write recorded
-// and every row kept holds.
+// readRows is every row of the baseline at path: one past the Contract's bound is
+// refused with the usage code, as suppression.md's refusal table gives a baseline
+// past it, and any other it cannot read with the failure code.
+func readRows(path string) ([]core.Entry, error) {
+	held, err := suppress.BaselineRows(path)
+	switch {
+	case errors.Is(err, filesafe.ErrFileTooLarge):
+		return nil, fmt.Errorf("read back the rows %s holds: %w", path, err)
+	case err != nil:
+		return nil, failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("read back the rows %s holds: %w", path, err))
+	}
+	return held, nil
+}
+
+// errBaselineChanged is a baseline whose go:// narrowing rows changed while a
+// rooted write's rounds read them.
+var errBaselineChanged = errors.New("its go:// unnecessary-export and unnecessary-exposure rows changed while this write ran; run the write again")
+
+// writeBaseline writes the baseline document at path: the rows this write
+// recorded, the rows of another scheme the document holds as it is replaced, and
+// in a rooted target the narrowing rows kept holds, which the document must still
+// hold as its rounds read them. A document past the Contract's bound once written
+// is refused, and the document stays as it was.
 func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p core.Provenance, kept *keptRows) error {
-	rows := slices.Concat(kept.others, kept.rooted)
+	held, err := readRows(path)
+	if err != nil {
+		return err
+	}
+	if kept.isRooted && !sameRows(rootHeldRows(held), kept.rooted) {
+		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("write the baseline %s: %w", path, errBaselineChanged))
+	}
+	rows := slices.Concat(core.OtherRows(held, suppress.OwnScheme), kept.rooted)
+	var encoded bytes.Buffer
+	if err := core.WriteBaseline(&encoded, recorded, p, rows); err != nil {
+		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("render %s: %w", path, err))
+	}
+	if encoded.Len() > vocab.DocumentMaxBytes {
+		return failure.Wrap(vocab.RunUnwrittenOutput, fmt.Errorf("write the baseline %s: it would hold %d bytes, past the %d bytes a baseline is read at", path, encoded.Len(), vocab.DocumentMaxBytes))
+	}
 	return publish(ctx, path, func(w io.Writer) error {
-		return core.WriteBaseline(w, recorded, p, rows)
+		_, err := w.Write(encoded.Bytes())
+		return err
 	})
+}
+
+// sameRows reports whether two row lists hold the same rows in the same order,
+// each with the same members as it was written, at the same site.
+func sameRows(a, b []core.Entry) bool {
+	same := func(x, y *string) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := &a[i], &b[i]
+		if x.Code != y.Code || x.Symbol != y.Symbol || !same(x.Path, y.Path) || !same(x.Reason, y.Reason) || x.Site != y.Site {
+			return false
+		}
+	}
+	return true
 }
 
 // rootHeldRows is every go:// row of held whose code is unnecessary-export or

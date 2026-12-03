@@ -156,24 +156,14 @@ func (f *configuredFlags) conflictingTarget(scoped string) error {
 	if !named {
 		return nil
 	}
-	abs, err := filepath.Abs(*f.target)
-	if err != nil {
-		return fmt.Errorf("--target names %s, which does not resolve to a directory: %w", *f.target, err)
-	}
-	given, err := os.Stat(abs)
+	same, err := scope.SameDirectory(*f.target, scoped)
 	switch {
 	case err != nil:
-		return fmt.Errorf("--target names %s, which is not a directory that exists: %w", abs, err)
-	case !given.IsDir():
-		return fmt.Errorf("--target names %s, which is not a directory", abs)
+		return fmt.Errorf("--target names %s and the scope document names %s as the target: %w", *f.target, scoped, err)
+	case !same:
+		return fmt.Errorf("--target names %s and the scope document names %s as the target: name one, or the same directory", *f.target, scoped)
 	}
-	if target, err := os.Stat(scoped); err != nil || !target.IsDir() {
-		return fmt.Errorf("the scope document names %s as the target, which is not a directory that exists", scoped)
-	}
-	if scope.Same(abs, scoped) {
-		return nil
-	}
-	return fmt.Errorf("--target names %s and the scope document names %s as the target: name one, or the same directory", abs, scoped)
+	return nil
 }
 
 // parse parses args into the verb's flags, and reads the value of every option

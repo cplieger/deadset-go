@@ -101,8 +101,9 @@ func ConfiguresRoots(c *config.Config) bool {
 }
 
 // rootWithheld reports whether a configured root withholds one finding from
-// publication: a finding of a narrowing kind, in a run whose configuration roots
-// anything ([ConfiguresRoots]). A configured root states that code outside the
+// publication: a finding of a narrowing kind, in a run whose configuration names a
+// root the Go analysis reads ([ConfiguresRoots]): no scheme, a wildcard in its
+// scheme, or the go:// scheme. A root of another language's scheme withholds none. A configured root states that code outside the
 // analysis uses the target in ways the run does not see, so the consumer set is
 // open, and narrowing advice needs a closed one. The run computes the finding, its
 // component and its edge evaluations as it does with no root, and [pass.publish]
@@ -133,7 +134,9 @@ func (in *pass) publish(result *Result) {
 		}
 		return kept
 	}
-	result.Findings, result.Withheld = keep(result.Findings), keep(result.Withheld)
+	result.Findings = keep(result.Findings)
+	result.rootReported = len(result.RootWithheld)
+	result.Withheld = keep(result.Withheld)
 	if result.Members == nil {
 		return
 	}
@@ -151,6 +154,15 @@ func (in *pass) publish(result *Result) {
 			delete(result.Members, id)
 		}
 	}
+}
+
+// Unpublished is the findings the run reports before a configured root withholds
+// any from publication ([pass.publish]): every reported finding, and every
+// narrowing finding the root withheld that the run would have reported. Facts a
+// run derives from its findings read these, so a root changes what the report
+// publishes and nothing the facts document carries.
+func (r *Result) Unpublished() []Finding {
+	return slices.Concat(r.Findings, r.RootWithheld[:r.rootReported])
 }
 
 // narrowingCode reports whether code is one of the narrowing kinds'.

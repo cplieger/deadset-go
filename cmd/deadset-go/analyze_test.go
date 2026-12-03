@@ -1016,3 +1016,37 @@ func TestARunWritesNothingOnceCancelledAndEverythingOnceItStartsWriting(t *testi
 		t.Errorf("committed(a run cancelled after it started writing).Err() = %v, want none: every document is written", err)
 	}
 }
+
+// An invocation naming one file for two of the documents it writes is refused
+// with the usage code before anything is written: the same spelling, and two
+// spellings of one file through a linked directory.
+func TestAnalyzeRefusesTwoDocumentsAtOneFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		alias bool
+	}{
+		{name: "one_spelling"},
+		{name: "a_linked_directory", alias: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := baselineFixpointModule(t)
+			out := sandbox.Dir(t)
+			reportPath, baselinePath := filepath.Join(out, "out.json"), filepath.Join(out, "out.json")
+			if tc.alias {
+				if err := os.Symlink(out, filepath.Join(dir, "alias")); err != nil {
+					t.Skipf("this platform makes no symbolic link: %v", err)
+				}
+				baselinePath = filepath.Join(dir, "alias", "out.json")
+			}
+			got := invokedIn(t, dir, "analyze", "--target=.", "--report="+reportPath, "--baseline-write="+baselinePath)
+			if got.code != vocab.ExitUsage {
+				t.Errorf("analyze --report=%s --baseline-write=%s = %d, want %d\nstderr: %s", reportPath, baselinePath, got.code, vocab.ExitUsage, got.stderr)
+			}
+			if _, err := os.Stat(reportPath); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused run left %s: %v, want nothing written", reportPath, err)
+			}
+		})
+	}
+}

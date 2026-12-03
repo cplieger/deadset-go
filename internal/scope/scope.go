@@ -323,6 +323,26 @@ func (r Root) Is(path string) bool {
 // ([Root.Is]).
 func Same(a, b string) bool { return RootOf(b).Is(a) }
 
+// SameDirectory reports whether a and b, read as they are spelled with every
+// component intact, are one existing directory: a path whose `..` follows a name
+// that does not exist, or a link, is read where the system reads it, not where
+// its lexical simplification would place it. It returns an error naming the path
+// that is not an existing directory.
+func SameDirectory(a, b string) (bool, error) {
+	var held [2]os.FileInfo
+	for i, path := range []string{a, b} {
+		info, err := os.Stat(path)
+		switch {
+		case err != nil:
+			return false, fmt.Errorf("%s is not a directory that exists: %w", path, err)
+		case !info.IsDir():
+			return false, fmt.Errorf("%s is not a directory", path)
+		}
+		held[i] = info
+	}
+	return os.SameFile(held[0], held[1]), nil
+}
+
 // SameEntry reports whether a, the toolchain's name of an entry, is the entry b
 // ([Root.PlaceEntry]): where a's directory resolves to b's directory or below it,
 // whether it is b's directory and a's own name is b's base name; where a's

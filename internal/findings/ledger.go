@@ -171,7 +171,7 @@ type DormantRecord struct {
 
 // dormant is every record the ledger found dormant, in reading order, each with
 // what holds it ([DormantRecord.Held]).
-func (in *pass) dormant(ledger *core.Ledger, would []core.Finding) []DormantRecord {
+func (in *pass) dormant(ledger *core.Ledger) []DormantRecord {
 	var held []DormantRecord
 	for i := range in.Marks {
 		if ledger.Verdicts[i] != core.Dormant {
@@ -185,28 +185,10 @@ func (in *pass) dormant(ledger *core.Ledger, would []core.Finding) []DormantReco
 			Path:      ReportedPath(record.Site.Path),
 			Line:      record.Site.Line,
 			Bound:     inventory.SymbolID(record.Bound),
-			Held:      in.dormantBy(record, would),
+			Held:      ledger.Held[i],
 		})
 	}
 	return held
-}
-
-// dormantBy is what holds one dormant record: a configured root where it holds the
-// record's code as a whole, else the withholding of a finding of the record's code
-// about the declaration it bound or carrying the reference it names, else the
-// severity its code is set to.
-func (in *pass) dormantBy(record *core.Record, would []core.Finding) core.Withholding {
-	if in.holdsCode(record.Code) {
-		return core.WithheldByConfiguredRoot
-	}
-	for i := range would {
-		found := &would[i]
-		names := record.Bound != "" && found.Decl == record.Bound || found.Ref == record.Symbol
-		if names && found.Code == record.Code && found.Withheld != "" {
-			return found.Withheld
-		}
-	}
-	return core.WithheldBySeverity
 }
 
 // stale is one record per site whose every record the ledger found stale, in

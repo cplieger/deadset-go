@@ -301,31 +301,35 @@ func TestTheRootHoldIsPerLanguage(t *testing.T) {
 	}
 }
 
-// A dormant record names what holds it: the configured root for a code the root
-// holds, else the withholding of the finding it names, whether that finding is about
-// the declaration it bound or carries its reference at another declaration, else
-// the severity of its code.
+// A dormant record names what holds it as the ledger's own decision found it: the
+// configured root for a code the root holds, the withholding of the finding it
+// claims, or the severity of its code. Two declarations share one reference at
+// two paths, so the record bound to the one with no finding is held by severity,
+// not by the other declaration's withholding.
 func TestADormantRecordNamesWhatHoldsIt(t *testing.T) {
 	t.Parallel()
-	const ref = "go://example.com/app#Assert"
-	would := []core.Finding{{Code: vocab.UnusedExported, Ref: ref, Decl: "elsewhere", Withheld: core.WithheldByMinConfidence}}
-	for _, tc := range []struct {
-		name   string
-		rooted bool
-		record core.Record
-		want   core.Withholding
-	}{
-		{name: "a_held_code", rooted: true, record: core.Record{Code: vocab.UnnecessaryExport, Symbol: ref, Bound: "bound"}, want: core.WithheldByConfiguredRoot},
-		{name: "a_finding_carrying_its_reference", record: core.Record{Code: vocab.UnusedExported, Symbol: ref, Bound: "bound"}, want: core.WithheldByMinConfidence},
-		{name: "a_finding_about_its_declaration", record: core.Record{Code: vocab.UnusedExported, Symbol: "go://example.com/app#Other", Bound: "elsewhere"}, want: core.WithheldByMinConfidence},
-		{name: "no_finding", record: core.Record{Code: vocab.UnusedUnexported, Symbol: ref, Bound: "bound"}, want: core.WithheldBySeverity},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			in := &pass{openConsumers: tc.rooted}
-			if got := in.dormantBy(&tc.record, would); got != tc.want {
-				t.Errorf("dormantBy(%+v) = %q, want %q", tc.record, got, tc.want)
-			}
-		})
+	const ref = "go://example.com/app#F"
+	would := []core.Finding{
+		{Code: vocab.UnusedExported, SymbolKind: "function", Ref: ref, Path: "f_linux.go", Decl: "f_linux.go:3:6", ID: "f_linux.go:3:6", Withheld: core.WithheldByTypeError},
+		{Code: vocab.UnnecessaryExport, SymbolKind: "function", Ref: "go://example.com/app#G", Path: "g.go", Decl: "g.go:3:6", ID: "g.go:3:6", Withheld: core.WithheldByConfiguredRoot},
+	}
+	entry := func(code vocab.Code, symbol, path, bound string, line int) core.Record {
+		return core.Record{Code: code, Symbol: symbol, Path: path, Reason: "kept", Bound: bound, Mechanism: core.Ignore, Site: core.Site{Path: "deadset-ignore.json", Line: line, Column: 3}}
+	}
+	in := &pass{Input: &Input{Marks: []core.Record{
+		entry(vocab.UnusedExported, ref, "f_windows.go", "f_windows.go:3:6", 2),
+		entry(vocab.UnusedExported, ref, "f_linux.go", "f_linux.go:3:6", 3),
+		entry(vocab.UnnecessaryExport, "go://example.com/app#G", "g.go", "g.go:3:6", 4),
+	}}, openConsumers: true}
+	ledger := core.Decide(in.Marks, would, &core.Dials{
+		Allows: func(code vocab.Code) bool { return code == vocab.UnusedExported },
+		Holds:  in.holdsCode,
+	})
+	var got []core.Withholding
+	for _, record := range in.dormant(ledger) {
+		got = append(got, record.Held)
+	}
+	if want := []core.Withholding{core.WithheldBySeverity, core.WithheldByTypeError, core.WithheldByConfiguredRoot}; !slices.Equal(got, want) {
+		t.Errorf("the dormant records are held by %q, want %q", got, want)
 	}
 }

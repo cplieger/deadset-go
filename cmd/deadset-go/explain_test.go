@@ -624,3 +624,27 @@ func TestExplainNamesTheDormantRecordsOfASubject(t *testing.T) {
 		})
 	}
 }
+
+// A dormant row bound to no declaration because its declaration moved to another
+// file still names the declaration's reference, so explain lists it beside the
+// declaration, one line per record.
+func TestExplainNamesADormantRowWhoseDeclarationMoved(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod":  "module example.com/app\n\ngo 1.27.1\n",
+		"main.go": "package main\n\nfunc main() { println(Wide()) }\n",
+		"new.go":  "package main\n\n// Wide moved here from old.go.\nfunc Wide() int { return 1 }\n",
+		core.BaselineFileName: `{"baseline": [
+  {"code": "DS1501", "symbol": "go://example.com/app#Wide", "path": "old.go", "reason": "recorded by deadset-go 1.15.0"}
+]}`,
+		repositoryDocument: `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/app#main"]}}`,
+	})
+	got := runExplain(t, dir, "go://example.com/app#Wide")
+	if got.code != vocab.ExitClean {
+		t.Fatalf("explain Wide = %d, want %d\nstdout: %s\nstderr: %s", got.code, vocab.ExitClean, got.stdout, got.stderr)
+	}
+	const want = "dormant: baseline row DS1501 at " + core.BaselineFileName + ":2 for go://example.com/app#Wide, held by a configured root\n"
+	if !strings.Contains(got.stdout, want) || strings.Count(got.stdout, "dormant: ") != 1 {
+		t.Errorf("explain Wide printed\n%s\nwant the one line %q", got.stdout, want)
+	}
+}

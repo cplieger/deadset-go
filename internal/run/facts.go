@@ -326,15 +326,16 @@ func (f *Findings) pending(ctx context.Context, s *searches) (map[string]*implem
 			next = max(next, n)
 		}
 	}
+	all := found.Result.Unpublished()
 	held := make(map[string]*implementerFinding, len(s.order))
 	for _, ref := range s.order {
-		at := slices.IndexFunc(found.Result.Findings, func(one findings.Finding) bool { return one.Symbol.Ref == ref })
+		at := slices.IndexFunc(all, func(one findings.Finding) bool { return one.Symbol.Ref == ref })
 		if at < 0 {
 			continue
 		}
 		next++
 		component := findings.ComponentID(next)
-		one := &implementerFinding{finding: found.Result.Findings[at].Document(), carried: s.carried(found.Result.Findings, ref, reported)}
+		one := &implementerFinding{finding: all[at].Document(), carried: s.carried(all, ref, reported)}
 		one.finding.Component.ID = component
 		for i := range one.carried {
 			one.carried[i].Component.ID = component
@@ -396,9 +397,10 @@ func (f *Findings) withoutGenerated(ctx context.Context, s *searches) (*Findings
 // reportedFindings is every finding the report names: its findings and each edge
 // evaluation's pending finding.
 func (f *Findings) reportedFindings() []*findings.Finding {
-	all := make([]*findings.Finding, 0, len(f.Result.Findings))
-	for i := range f.Result.Findings {
-		all = append(all, &f.Result.Findings[i])
+	reported := f.Result.Unpublished()
+	all := make([]*findings.Finding, 0, len(reported))
+	for i := range reported {
+		all = append(all, &reported[i])
 	}
 	for i := range f.Result.Evaluations {
 		if f.Result.Evaluations[i].Finding != nil {

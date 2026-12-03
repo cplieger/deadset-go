@@ -423,6 +423,7 @@ type Result struct {
 
 	// RootWithheld is every narrowing finding a configured root withheld from
 	// publication ([pass.publish]), which explain names: the report counts none.
+	// The first rootReported of them are the ones the run would have reported.
 	RootWithheld []Finding
 
 	// Dormant is every record the ledger found dormant, in reading order, which
@@ -431,6 +432,8 @@ type Result struct {
 
 	InEffect int
 	Reasons  int
+
+	rootReported int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
@@ -506,7 +509,7 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	kept, withheld := in.reportable(findings, ledger)
 	slices.SortStableFunc(kept, compare)
 	in.annotate(kept)
-	result := Result{Withheld: withheld, Stale: in.stale(ledger, would), Dormant: in.dormant(ledger, would)}
+	result := Result{Withheld: withheld, Stale: in.stale(ledger, would), Dormant: in.dormant(ledger)}
 	result.Findings, result.Evaluations = in.evaluate(kept)
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)

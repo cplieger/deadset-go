@@ -343,3 +343,53 @@ func TestFactsPublishEachHandWrittenMethodAnsweringAServerMethodAsAnImplementer(
 		t.Errorf("the implementer records are\n%s\nwant\n%s", strings.Join(implementers, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A configured root changes what the report publishes and nothing the facts
+// document carries: an exported function only a dead implementer calls is
+// reported as a narrowing finding, which a root withholds, and the implementer's
+// search must still exclude it and number its components as with no root.
+func TestAConfiguredRootChangesNoBindingFact(t *testing.T) {
+	t.Parallel()
+	written := make(map[bool][]byte)
+	for _, rooted := range []bool{false, true} {
+		dir := protobufModule(t, "var file_v1_ping_proto_rawDesc = "+byteLiteral(pingDescriptor()))
+		grpcFile := filepath.Join(dir, "gen/v1/ping_grpc.pb.go")
+		body, err := os.ReadFile(grpcFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeDocument(t, dir, "gen/v1/ping_grpc.pb.go", string(body)+
+			"\nfunc RegisterPingServiceServer(srv PingServiceServer) { _, _ = srv.Ping(nil) }\n")
+		if err := os.MkdirAll(filepath.Join(dir, "internal/api"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		writeDocument(t, dir, "internal/api/api.go", "package api\n\nimport v1 \"example.com/app/gen/v1\"\n\n"+
+			"type Server struct{}\n\nfunc (Server) Ping(in *v1.PingRequest) (*v1.PingRequest, error) { Work(); return in, nil }\n\n"+
+			"func Work() {}\n")
+		writeDocument(t, dir, "main.go", "package main\n\nimport (\n\tv1 \"example.com/app/gen/v1\"\n\t\"example.com/app/internal/api\"\n)\n\n"+
+			"func main() { v1.RegisterPingServiceServer(api.Server{}); _ = v1.PingRequest{} }\n")
+		roots := ""
+		if rooted {
+			roots = `, "roots": {"patterns": ["go://example.com/app#main"]}`
+		}
+		writeDocument(t, dir, repositoryDocument, `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible"}`+roots+`}`)
+		factsPath := filepath.Join(sandbox.Dir(t), "facts.json")
+		got := runAnalyze(t, dir, "--facts="+factsPath)
+		if got.code == vocab.ExitUsage || got.code == vocab.ExitFailure {
+			t.Fatalf("analyze --facts = %d, want a verdict\nstderr:\n%s", got.code, got.stderr)
+		}
+		if written[rooted], err = os.ReadFile(factsPath); err != nil {
+			t.Fatal(err)
+		}
+		reportBody, err := os.ReadFile(got.reportPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if narrowed := strings.Contains(string(reportBody), `"DS1501"`); narrowed == rooted {
+			t.Fatalf("rooted %v: the report names DS1501 = %v, want it named only with no root\n%s", rooted, narrowed, reportBody)
+		}
+	}
+	if !bytes.Equal(written[true], written[false]) {
+		t.Errorf("the rooted facts document is\n%s\nwant the unrooted one\n%s", written[true], written[false])
+	}
+}

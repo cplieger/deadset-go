@@ -112,3 +112,31 @@ func TestAnalyzeRefusesAScopedTargetThatIsNoDirectory(t *testing.T) {
 		})
 	}
 }
+
+// --target is read as it is spelled, every component intact: a `..` after a name
+// that does not exist names no directory, so the run refuses it, and a `..` after
+// a link is the parent of where the link leads, which is the scoped target here.
+func TestAnalyzeReadsATargetBesideAScopeAsItIsSpelled(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		target string
+		usage  bool
+	}{
+		{name: "a_missing_name_before_dotdot", target: "missing/../target", usage: true},
+		{name: "a_link_before_dotdot", target: "link/..", usage: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := scopedTrees(t, `{"target": {"kind": "application"}}`, `{"target": {"kind": "application"}}`)
+			if err := os.Symlink(filepath.Join(dir, "target", "internal"), filepath.Join(dir, "link")); err != nil {
+				t.Skipf("this platform makes no symbolic link: %v", err)
+			}
+			var stdout, stderr bytes.Buffer
+			code := invoke(t.Context(), dir, []string{"analyze", "--target=" + tc.target, "--scope=scope.json", "--report=" + filepath.Join(sandbox.Dir(t), "r.json")}, &stdout, &stderr)
+			if got := code == vocab.ExitUsage; got != tc.usage {
+				t.Errorf("analyze --target=%s --scope=scope.json = %d, want usage %v\nstderr: %s", tc.target, code, tc.usage, stderr.String())
+			}
+		})
+	}
+}
