@@ -1,6 +1,7 @@
-One package whose production code writes a struct embedding a type whose only
-String method a test file declares. The embedded field's read is test evidence,
-so a production run does not count it.
+One package whose production code declares a struct embedding a type whose only
+String method a test file declares. Every embedded field a production file
+declares is read at its declaration, whatever its type, so the read is
+production evidence in w.go and the test-file method gets no record.
 
 -- go.mod --
 module example.com/testmethod

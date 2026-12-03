@@ -58,8 +58,8 @@ func TestTheFormattingWalkReadsWhatFmtPrints(t *testing.T) {
 	t.Parallel()
 	refs := walkRefs(t, analysisOf(t, "format-verb-printed.txtar", Options{}))
 	want := qualifiedAll("example.com/printed",
-		"formatted.Format", "goSyntax.GoString", "holder.P", "hidden.h", "nested.c", "outer.in",
-		"plain.A", "plain.b", "stringy.String", "topPtr.e")
+		"boxed.V", "boxed.w", "formatted.Format", "goSyntax.GoString", "holder.P", "hidden.h", "nested.c", "outer.in",
+		"plain.A", "plain.b", "reflected.R", "reflected.r", "stringy.String", "topPtr.e")
 	if !slices.Equal(refs, want) {
 		t.Errorf("FormatVerbContractDetector(format-verb-printed.txtar) retained\n%v\nwant\n%v", refs, want)
 	}

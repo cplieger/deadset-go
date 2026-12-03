@@ -4,8 +4,9 @@ printed through its String method rather than its fields; a pointer field below
 the operand, printed as an address; a pointer operand, printed as the value it
 points to; a Format method every verb calls; a GoString method only the default
 verb with the sharp flag calls, and one a print form never calls; a struct
-holding an interface, a struct holding a reflect.Value and a type parameter's
-value, whose dynamic values the walk does not see.
+holding an interface and a struct holding a reflect.Value, whose fields are read
+though the walk does not see the dynamic values beneath them; and a type
+parameter's value, whose dynamic type the walk does not see.
 
 -- go.mod --
 module example.com/printed

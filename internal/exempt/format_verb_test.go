@@ -2,6 +2,7 @@ package exempt
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -372,36 +373,20 @@ func TestFormatVerbContractReadsAFieldWhosePrinterACgoFileDeclares(t *testing.T)
 	}
 }
 
-// Every embedded field of an embedding cycle whose type has a String method is read,
-// with the field of a struct outside the cycle that embeds a member, whatever
-// order the type information is read in.
+// Every embedded field of an embedding cycle is held by a production run at its
+// own declaration, A.B among them though no printer selection passes through it.
 func TestFormatVerbContractReadsThePrinterFieldsOfAnEmbeddingCycle(t *testing.T) {
 	t.Parallel()
 	const archive = "printer-fields-cycle.txtar"
-	want := []string{
-		"go://example.com/printercycle#A.B",
-		"go://example.com/printercycle#A.S",
-		"go://example.com/printercycle#B.A",
-		"go://example.com/printercycle#V.B",
-	}
-	for range 8 {
-		in := inputOf(t, archive, Options{})
-		found, err := FormatVerbContractDetector(in)
-		if err != nil {
-			t.Fatalf("FormatVerbContractDetector(%s) error: %v", archive, err)
-		}
-		refs := make(map[inventory.SymbolID]string, len(in.Symbols))
-		for i := range in.Symbols {
-			refs[in.Symbols[i].ID] = in.Symbols[i].Ref
-		}
-		var got []string
-		for i := range found {
-			got = append(got, refs[found[i].ID])
-		}
-		for _, ref := range want {
-			if !slices.Contains(got, ref) {
-				t.Fatalf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, ref)
-			}
+	for _, field := range []struct{ ref, line string }{
+		{"go://example.com/printercycle#A.B", "\t*B"},
+		{"go://example.com/printercycle#A.S", "\tS"},
+		{"go://example.com/printercycle#B.A", "\t*A"},
+		{"go://example.com/printercycle#V.B", "\tB"},
+	} {
+		want := []string{"main.go:" + strconv.Itoa(fixtureLine(t, archive, "main.go", field.line))}
+		if got := heldAt(t, archive, field.ref); !slices.Equal(got, want) {
+			t.Errorf("Compute(%s) under a production run held %s at %v, want %v", archive, field.ref, got, want)
 		}
 	}
 }
@@ -417,14 +402,37 @@ func TestFormatVerbContractEndsOnAnExpandingInstantiation(t *testing.T) {
 	}
 }
 
-// A field through which a struct gains a String method only a test file declares
-// is read: the method counts from every reading of its package.
-func TestFormatVerbContractReadsAFieldWhosePrinterATestFileDeclares(t *testing.T) {
+// heldAt is every file and line the production computation holds one symbol at.
+func heldAt(t *testing.T, archive, ref string) []string {
+	t.Helper()
+	shared := analysisOf(t, archive, Options{})
+	held, err := shared.compute(t, true)
+	if err != nil {
+		t.Fatalf("Compute(%s) under a production run error: %v", archive, err)
+	}
+	symbol := symbolRef(t, inputOf(t, archive, Options{}), ref)
+	var at []string
+	for i := range held {
+		if held[i].ID == symbol.ID {
+			at = append(at, held[i].File+":"+strconv.Itoa(held[i].Site.Line))
+		}
+	}
+	slices.Sort(at)
+	return slices.Compact(at)
+}
+
+// An embedded field a production file declares is held by a production run at its
+// own declaration, though only a test file declares the String method its type
+// has, and that test-file method gets no record of the class.
+func TestFormatVerbContractReadsAnEmbeddedFieldAtItsDeclaration(t *testing.T) {
 	t.Parallel()
 	const archive = "printer-fields-test-method.txtar"
-	got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract)
-	if want := "go://example.com/testmethod#W.inner"; !slices.Contains(got, want) {
-		t.Errorf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, want)
+	want := []string{"w.go:" + strconv.Itoa(fixtureLine(t, archive, "w.go", "type W struct"))}
+	if got := heldAt(t, archive, "go://example.com/testmethod#W.inner"); !slices.Equal(got, want) {
+		t.Errorf("Compute(%s) under a production run held W.inner at %v, want %v", archive, got, want)
+	}
+	if got := retainedRefs(t, analysisOf(t, archive, Options{}), vocab.FormatVerbContract); slices.Contains(got, "go://example.com/testmethod#inner.String") {
+		t.Errorf("FormatVerbContractDetector(%s) retained %v, want no record of the test file's inner.String", archive, got)
 	}
 }
 

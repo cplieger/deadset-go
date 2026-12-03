@@ -1,0 +1,38 @@
+A command whose String method, which only a panic's printer calls, prints a
+struct holding an interface field beside an int field. The method is retained,
+so its struct is live, and fmt prints Count beside the interface, so Count gets
+no finding.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- deadset.json --
+{"target": {"kind": "application"}}
+-- main.go --
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+type p int
+
+type payload struct {
+	Count int
+	X     any
+}
+
+func (p) String() string {
+	v := payload{}
+	return fmt.Sprint(v, v.X)
+}
+
+func fail[T any](v T) { panic(v) }
+
+func main() {
+	if len(os.Args) > 3 {
+		fail(p(1))
+	}
+}

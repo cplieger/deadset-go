@@ -1,8 +1,8 @@
 Three struct literals that production code writes and the package's own test
 alone reads: one keyed by a promoted field, one keyed by the embedded field it is
 promoted through, and one keyed by a field promoted through two embedded fields.
-The promoted key writes every embedded field on its path, the way the explicit
-nested form does.
+The promoted key writes the promoted field the way the explicit nested form does;
+every embedded field on its path is read, as every embedded field is.
 
 -- go.mod --
 module example.com/app

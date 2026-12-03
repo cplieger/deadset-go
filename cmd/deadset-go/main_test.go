@@ -1045,7 +1045,7 @@ func TestPrintRetainedNamesEverySymbolAnExemptionHeldBackAndTheClassThatHeldIt(t
 	}
 
 	want := "go://example.com/app#Sink.Write\tapp.go:13:16\tinterface-satisfaction\tapp.go:26:23\tsatisfies io.Writer\n" +
-		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
+		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:22:15\tformatted through an interface by the runtime and the standard library\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
 	if got := stdout.String(); got != want {
 		t.Errorf("invoke(%q) stdout =\n%s\nwant\n%s", args, got, want)
 	}
@@ -1150,7 +1150,7 @@ func TestPrintRetainedAcceptsAClassAnotherLanguageComputesAndRetainsAsBefore(t *
 	// does not compute, and switching them off changes nothing here: both classes
 	// that run still hold their symbols back.
 	want := "go://example.com/app#Sink.Write\tapp.go:13:16\tinterface-satisfaction\tapp.go:26:23\tsatisfies io.Writer\n" +
-		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
+		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:22:15\tformatted through an interface by the runtime and the standard library\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
 	if got := stdout.String(); got != want {
 		t.Errorf("invoke(%q) stdout =\n%s\nwant\n%s", args, got, want)
 	}
@@ -1228,7 +1228,7 @@ func TestPrintRetainedOverAModuleThatHasTestFiles(t *testing.T) {
 	// The order is the site's: the production file first, then the external test
 	// file, then the in-package one.
 	const production = "go://example.com/app#Sink.Write\tapp.go:13:16\tinterface-satisfaction\tapp.go:26:23\tsatisfies io.Writer\n" +
-		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
+		"go://example.com/app#Tier.String\tapp.go:22:15\tformat-verb-contract\tapp.go:22:15\tformatted through an interface by the runtime and the standard library\tformat-verb-contract\tapp.go:29:14\tformatted by fmt.Println\n"
 	const inTestFiles = "go://example.com/app_test#tally.Write\tapp_ext_test.go:13:17\tinterface-satisfaction\tapp_ext_test.go:20:23\tsatisfies io.Writer\n" +
 		"go://example.com/app#probe.Write\tapp_test.go:13:17\tinterface-satisfaction\tapp_test.go:20:23\tsatisfies io.Writer\n"
 
@@ -1483,7 +1483,7 @@ func TestPrintRetainedOverAMatrixNamesWhatAnyConfigurationRetained(t *testing.T)
 
 	// The record exists under the second configuration alone, so it is here only
 	// because the classes ran over every configuration of the matrix.
-	want := "go://example.com/app#Tier.String\tplatform_windows.go:9:15\tformat-verb-contract\tplatform_windows.go:12:14\tformatted by fmt.Println\n"
+	want := "go://example.com/app#Tier.String\tplatform_windows.go:9:15\tformat-verb-contract\tplatform_windows.go:9:15\tformatted through an interface by the runtime and the standard library\tformat-verb-contract\tplatform_windows.go:12:14\tformatted by fmt.Println\n"
 	if got := stdout.String(); got != want {
 		t.Errorf("invoke(%q) stdout =\n%s\nwant\n%s", args, got, want)
 	}

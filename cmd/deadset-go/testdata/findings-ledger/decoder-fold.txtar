@@ -1,6 +1,7 @@
 A dependency declares two functions that one line directive each renders at the
 same line: Load only decodes into its argument, Show prints it. A value handed to
-Load is only written, so the String method of its type is unused.
+Load is only written, so the Format method of its type, which only a print walk
+retains, is unused.
 
 -- go.mod --
 module example.com/app
@@ -15,13 +16,17 @@ replace example.com/plugin => ./plugin
 -- app.go --
 package main
 
-import "example.com/plugin"
+import (
+	"fmt"
+
+	"example.com/plugin"
+)
 
 type settings struct {
 	Name string `json:"name"`
 }
 
-func (settings) String() string { return "settings" }
+func (settings) Format(s fmt.State, _ rune) { fmt.Fprint(s, "settings") }
 
 func main() {
 	var s settings

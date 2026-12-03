@@ -1,0 +1,35 @@
+A command whose only String method is declared in a test file and calls a
+production helper nothing else calls. The class that retains every printer
+reads production declarations only, so the test-file method keeps the answer
+the rest of the analysis gives it: a test of dead code, and the helper a
+test-only use.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- deadset.json --
+{"target": {"kind": "application"}}
+-- main.go --
+package main
+
+func spelling() string { return "one" }
+
+func main() {}
+-- main_test.go --
+package main
+
+import (
+	"fmt"
+	"testing"
+)
+
+type note int
+
+func (note) String() string { return spelling() }
+
+func TestNote(t *testing.T) {
+	if fmt.Sprint(note(1)) != "one" {
+		t.Fatal("no")
+	}
+}

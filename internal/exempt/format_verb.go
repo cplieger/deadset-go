@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -135,19 +134,20 @@ type formatFlow struct {
 // library calls both on values it is handed.
 const printerDetail = "formatted through an interface by the runtime and the standard library"
 
-// keepEveryPrinter keeps every String and Error method the target and its loaded
-// consumers declare in the form the machinery may call ([keepsAs]), on a type or
-// an interface, each at its own declaration, and every embedded field whose type
-// may have a method of either name ([printerNames]), at the field's declaration. No use
-// of the value is asked for, so no path by which a value reaches a printer can be
-// missed.
+// keepEveryPrinter keeps every String and Error method the production files of the
+// target and its loaded consumers declare in the form the machinery may call
+// ([keepsAs]), on a type or an interface, each at its own declaration, and reads
+// every embedded field those files declare, whatever its type, at the field's
+// declaration: deleting an embedded field changes the method set of its struct, so
+// it may remove a method a printer calls. No use of the value is asked for, so no
+// path by which a value reaches a printer can be missed. A declaration of a test
+// file is left to the rest of the analysis.
 func (f *formatFlow) keepEveryPrinter() error {
 	in := f.kept.in
 	pkgs := slices.Clone(in.Facts.Packages())
 	for _, consumer := range in.Result.Referencing() {
 		pkgs = append(pkgs, consumer.Packages...)
 	}
-	names := newPrinterNames(in.Result.Fset)
 	for _, p := range pkgs {
 		if p.TypesInfo == nil {
 			continue
@@ -155,242 +155,40 @@ func (f *formatFlow) keepEveryPrinter() error {
 		if err := f.keepDeclaredPrinters(p.TypesInfo); err != nil {
 			return err
 		}
-		names.index(p.TypesInfo)
-	}
-	names.close()
-	for _, p := range pkgs {
-		if p.TypesInfo == nil {
-			continue
-		}
-		if err := f.keepPrinterFields(p.TypesInfo, names); err != nil {
-			return err
-		}
 	}
 	return nil
 }
 
-// keepDeclaredPrinters records each String and Error method one package declares,
-// at its declaration.
+// keepDeclaredPrinters records each String and Error method and each embedded field
+// one package declares in a production file, at its declaration.
 func (f *formatFlow) keepDeclaredPrinters(info *types.Info) error {
 	for _, obj := range info.Defs {
-		m, isFunc := obj.(*types.Func)
-		if !isFunc || m.Signature().Recv() == nil || (m.Name() != stringMethod && m.Name() != errorMethod) || !keepsAs(m) {
+		if !keptAtDeclaration(obj) || f.kept.in.Resolve.Positions().InTestFile(obj.Pos()) {
 			continue
 		}
-		if _, held := f.kept.in.Resolve.Object(m); !held {
+		if _, held := f.kept.in.Resolve.Object(obj); !held {
 			continue
 		}
-		site, err := f.kept.site(m.Pos())
+		site, err := f.kept.site(obj.Pos())
 		if err != nil {
 			return err
 		}
-		f.kept.record(m, &site, printerDetail)
+		f.kept.record(obj, &site, printerDetail)
 	}
 	return nil
 }
 
-// keepPrinterFields records each embedded field one package declares whose type
-// has a method named String or Error, at the field's declaration.
-func (f *formatFlow) keepPrinterFields(info *types.Info, names *printerNames) error {
-	for _, obj := range info.Defs {
-		field, isVar := obj.(*types.Var)
-		if !isVar || !field.Embedded() || !names.has(field.Type()) {
-			continue
-		}
-		site, err := f.kept.site(field.Pos())
-		if err != nil {
-			return err
-		}
-		f.kept.record(field, &site, printerDetail)
+// keptAtDeclaration reports whether obj is a method named String or Error in the
+// form [keepsAs] names, or an embedded field.
+func keptAtDeclaration(obj types.Object) bool {
+	switch obj := obj.(type) {
+	case *types.Func:
+		return obj.Signature().Recv() != nil && (obj.Name() == stringMethod || obj.Name() == errorMethod) && keepsAs(obj)
+	case *types.Var:
+		return obj.Embedded()
+	default:
+		return false
 	}
-	return nil
-}
-
-// printerNames answers whether a type, or a pointer to it, may have a method named
-// String or Error, its own or promoted, by name and whatever the form, so it fails
-// closed. A type declaration of the program has one where any reading of its
-// package declares a method of either name on it, where it is an interface holding
-// one, or where it embeds a type that has one, read to a fixed point over the
-// declarations alone, so an embedding cycle and an expanding instantiation end and
-// no answer depends on the order declarations are read in. A type no read package
-// declares is answered from its method set. A package one check read without the
-// file declaring the method, as a check that left out a file importing "C" does,
-// still supplies it.
-type printerNames struct {
-	fset *token.FileSet
-
-	held       map[string]bool         // keys ([printerNames.key]) of the types that have one
-	declared   map[string]bool         // keys of the type declarations a read package holds
-	embeddedBy map[string][]string     // key of an embedded type, keys of the declarations embedding it
-	outside    map[string]*types.Named // an embedded type a read package may not declare, by key
-}
-
-// newPrinterNames prepares the answers over one file set.
-func newPrinterNames(fset *token.FileSet) *printerNames {
-	return &printerNames{
-		fset: fset, held: make(map[string]bool), declared: make(map[string]bool),
-		embeddedBy: make(map[string][]string), outside: make(map[string]*types.Named),
-	}
-}
-
-// index reads the printer methods, the type declarations and the embedded fields
-// of one package reading.
-func (n *printerNames) index(info *types.Info) {
-	for _, obj := range info.Defs {
-		switch obj := obj.(type) {
-		case *types.Func:
-			n.method(obj)
-		case *types.TypeName:
-			n.declaration(obj)
-		case *types.Var:
-			if obj.Embedded() {
-				n.embedded(obj.Type())
-			}
-		}
-	}
-}
-
-// method holds the receiver type of a method named String or Error.
-func (n *printerNames) method(m *types.Func) {
-	recv := m.Signature().Recv()
-	if recv == nil || (m.Name() != stringMethod && m.Name() != errorMethod) {
-		return
-	}
-	if named := receiverNamed(recv.Type()); named != nil {
-		n.held[n.key(named.Origin().Obj())] = true
-	}
-}
-
-// declaration holds one type declaration and the types its embedded fields supply
-// methods from.
-func (n *printerNames) declaration(obj *types.TypeName) {
-	named, isNamed := obj.Type().(*types.Named)
-	if obj.IsAlias() || !isNamed {
-		return
-	}
-	key := n.key(obj)
-	n.declared[key] = true
-	keys, direct := n.supply(named.Underlying())
-	if direct {
-		n.held[key] = true
-	}
-	for _, embedded := range keys {
-		n.embeddedBy[embedded] = append(n.embeddedBy[embedded], key)
-	}
-}
-
-// close answers every type no read package declares from its method set, then
-// carries each answer to the declarations embedding the type, until none joins.
-func (n *printerNames) close() {
-	for key, named := range n.outside {
-		if !n.declared[key] && namesPrinter(named.Origin()) {
-			n.held[key] = true
-		}
-	}
-	var queue []string
-	for key, held := range n.held {
-		if held {
-			queue = append(queue, key)
-		}
-	}
-	for len(queue) > 0 {
-		key := queue[0]
-		queue = queue[1:]
-		for _, by := range n.embeddedBy[key] {
-			if !n.held[by] {
-				n.held[by] = true
-				queue = append(queue, by)
-			}
-		}
-	}
-}
-
-// has reports whether an embedded field of type t gives its struct a method of
-// either name. It reads [printerNames.close]'s answers.
-func (n *printerNames) has(t types.Type) bool {
-	keys, direct := n.embedded(t)
-	return direct || slices.ContainsFunc(keys, func(key string) bool { return n.held[key] })
-}
-
-// embedded returns the keys of the defined types an embedded field of type t
-// supplies methods from, read through aliases and a pointer, and whether a type
-// with no name there holds a method of either name itself.
-func (n *printerNames) embedded(t types.Type) (keys []string, direct bool) {
-	t = types.Unalias(t)
-	if pointer, isPointer := t.(*types.Pointer); isPointer {
-		t = types.Unalias(pointer.Elem())
-	}
-	if named, isNamed := t.(*types.Named); isNamed {
-		key := n.key(named.Origin().Obj())
-		if _, known := n.outside[key]; !known {
-			n.outside[key] = named
-		}
-		return []string{key}, false
-	}
-	return n.supply(t.Underlying())
-}
-
-// supply returns, for the underlying type of a declaration or of a type with no
-// name, the keys of the defined types its embedded fields supply methods from, and
-// whether it is an interface holding a method of either name.
-func (n *printerNames) supply(u types.Type) (keys []string, direct bool) {
-	switch u := u.(type) {
-	case *types.Interface:
-		for m := range u.Methods() {
-			if m.Name() == stringMethod || m.Name() == errorMethod {
-				return nil, true
-			}
-		}
-	case *types.Struct:
-		for field := range u.Fields() {
-			if !field.Embedded() {
-				continue
-			}
-			more, holds := n.embedded(field.Type())
-			keys = append(keys, more...)
-			direct = direct || holds
-		}
-	}
-	return keys, direct
-}
-
-// receiverNamed is the defined type T of a receiver of type T or *T, or nil.
-func receiverNamed(t types.Type) *types.Named {
-	t = types.Unalias(t)
-	if pointer, isPointer := t.(*types.Pointer); isPointer {
-		t = types.Unalias(pointer.Elem())
-	}
-	named, _ := t.(*types.Named)
-	return named
-}
-
-// key names one type declaration across the readings of its package: its package
-// and name at package level, the universe's name for a predeclared type, and its
-// file and offset in a function body.
-func (n *printerNames) key(obj *types.TypeName) string {
-	switch {
-	case obj.Pkg() == nil:
-		return "universe." + obj.Name()
-	case obj.Parent() == obj.Pkg().Scope():
-		return obj.Pkg().Path() + "." + obj.Name()
-	}
-	at := n.fset.PositionFor(obj.Pos(), false)
-	return at.Filename + ":" + strconv.Itoa(at.Offset)
-}
-
-// namesPrinter reports whether the method set of a type no read package declares,
-// or of a pointer to it, holds a method named String or Error.
-func namesPrinter(t types.Type) bool {
-	sets := []*types.MethodSet{types.NewMethodSet(t)}
-	if _, isInterface := t.Underlying().(*types.Interface); !isInterface {
-		sets = append(sets, types.NewMethodSet(types.NewPointer(t)))
-	}
-	for _, set := range sets {
-		if set.Lookup(nil, stringMethod) != nil || set.Lookup(nil, errorMethod) != nil {
-			return true
-		}
-	}
-	return false
 }
 
 // walkCalls records every value a formatting call asks for a string.
@@ -978,14 +776,15 @@ func printsAs(m *types.Func) bool {
 // call a method on ([formattedTypes]) the Format method, which it calls under every
 // verb but %T and %p, GoString where the default verb with the sharp flag may print
 // the operand, and String and Error where str says the caller does not record them
-// itself. An operand the walk does not enumerate records nothing here.
+// itself. The fields are read whatever the walk meets beside them; an operand the
+// walk does not enumerate retains no method here.
 func recordPrinted(kept *retention, t types.Type, site *evidence, detail string, str bool, op operand) {
 	fields, enumerated := printedFields(t, op.verb, op.sharpV)
-	if !enumerated {
-		return
-	}
 	for _, field := range fields {
 		kept.record(field, site, detail)
+	}
+	if !enumerated {
+		return
 	}
 	var names []string
 	if op.verb != 'p' {
@@ -1007,9 +806,9 @@ func recordPrinted(kept *retention, t types.Type, site *evidence, detail string,
 // src/fmt/print.go): a value whose method set holds a method the verb calls
 // (Format, GoString under %#v, Error or String under %v %s %q %x %X) prints none
 // of its fields, no method is called below an unexported field, and only the
-// operand itself is dereferenced. It reports false where a printed value has an
-// interface, type-parameter or reflect.Value type, whose dynamic value t does not
-// give.
+// operand itself is dereferenced. A printed value of an interface, type-parameter
+// or reflect.Value type, whose dynamic value t does not give, is not walked, and the
+// walk goes on beside it, so the fields it found stay found; it then reports false.
 func printedFields(t types.Type, verb rune, sharpV bool) ([]*types.Var, bool) {
 	w := printedWalk{verb: verb, sharpV: sharpV, seen: make(map[string]bool)}
 	t = types.Unalias(t)
@@ -1020,14 +819,13 @@ func printedFields(t types.Type, verb rune, sharpV bool) ([]*types.Var, bool) {
 		t = pointer.Elem()
 	}
 	queue := []printedValue{{t: t, methods: true}}
+	enumerated := true
 	for len(queue) > 0 {
 		next, known := w.step(queue[0])
-		if !known {
-			return nil, false
-		}
+		enumerated = enumerated && known
 		queue = append(queue[1:], next...)
 	}
-	return w.fields, true
+	return w.fields, enumerated
 }
 
 // printedValue is one value the formatting machinery prints, by its static type,

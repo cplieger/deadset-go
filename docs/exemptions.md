@@ -88,7 +88,14 @@ Three rules narrow it. A format string the call computes rather than writes is r
 
 An operand reaches through a pointer, a slice, an array and a map, because the machinery asks each element for its string in turn. It also reaches through every exported or embedded field, of a defined struct type or of a struct type with no name, at any depth.
 
-The machinery prints each field of a struct it does not print through a method, exported or not, so those fields are read at the call whether or not anything writes them. A value printed through `Format`, `GoString`, `Error` or `String` under a verb that calls it has none of its fields printed, and a pointer below the operand prints as an address. That reading, and `Format` and `GoString`, hold only for an operand whose every printed value has a static type that is no interface and no `reflect.Value`; any other operand keeps `String` and `Error` alone.
+The machinery prints each field of a struct it does not print through a method, exported or not, so those fields are read at the call whether or not anything writes them. A value printed through `Format`, `GoString`, `Error` or `String` under a verb that calls it has none of its fields printed, and a pointer below the operand prints as an address. A field beside one of an interface or `reflect.Value` type is still read, because the machinery prints it whatever the other field holds. `Format` and `GoString` are retained only for an operand whose every printed value has a static type that is no interface and no `reflect.Value`; any other operand keeps `String` and `Error` alone.
+
+Two rules hold besides, with no formatting call needed, because the runtime's panic printer and the standard library call `Error` and `String` through interfaces on values no analysis traces:
+
+- Every `String` or `Error` method a production file declares is retained at its declaration where it takes no parameters, returns `string`, a type parameter of its receiver or an alias of one, and declares no type parameters of its own. `func (m msg[T]) String() T` is held, whatever reaches it.
+- Every embedded field a production file declares is read at its declaration, whatever its type, because deleting it changes the method set of its struct. An embedded field is therefore never reported unused or write-only.
+
+A method of those names declared in a test file is not covered by these two rules and keeps the answer the rest of the analysis gives it.
 
 ### errors-duck-typing
 

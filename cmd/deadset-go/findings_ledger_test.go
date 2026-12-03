@@ -412,7 +412,7 @@ func TestDeclarationsALineDirectiveRendersAtOnePositionAreEachReported(t *testin
 
 func TestADependencysFunctionALineDirectiveRendersOntoAnothersLineKeepsItsOwnBody(t *testing.T) {
 	t.Parallel()
-	want := []string{"DS1101 app.go:9 go://example.com/app#settings.String"}
+	want := []string{"DS1101 app.go:13 go://example.com/app#settings.Format"}
 	if got := subjectsAt(t, "findings-ledger/decoder-fold.txtar"); !slices.Equal(got, want) {
 		t.Errorf("findings = %q, want %q: Load only decodes, whatever Show's body does", got, want)
 	}
@@ -787,4 +787,20 @@ func TestACallThroughAHookReachesOnlyWhatProductionCodeWrites(t *testing.T) {
 			wantFinding(t, findingsAbout(t, writeModule(t, files)), "go://example.com/app#payload.Hidden", vocab.UnusedMember, vocab.Certain)
 		})
 	}
+}
+
+func TestAFieldPrintedBesideAnInterfaceFieldByARetainedPrinterIsRead(t *testing.T) {
+	t.Parallel()
+	about := findingsAbout(t, archiveModule(t, "findings-ledger/printer-reached-payload.txtar"))
+
+	wantNoFinding(t, about, "fmt prints Count beside the interface field X", "go://example.com/app#payload.Count")
+	wantNoFinding(t, about, "the panic's printer calls String", "go://example.com/app#p.String")
+}
+
+func TestAPrinterATestFileDeclaresKeepsTheAnswerOfTheRestOfTheAnalysis(t *testing.T) {
+	t.Parallel()
+	about := findingsAbout(t, archiveModule(t, "findings-ledger/printer-declared-in-a-test.txtar"))
+
+	wantFinding(t, about, "go://example.com/app#note.String", vocab.TestOfDeadCode, vocab.Certain)
+	wantFinding(t, about, "go://example.com/app#spelling", vocab.TestOnlyUse, vocab.Certain)
 }

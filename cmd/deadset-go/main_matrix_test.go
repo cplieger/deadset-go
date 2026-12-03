@@ -669,7 +669,7 @@ func TestRetainsForTwoModulesOfOnePathEachTypeItsOwnMethods(t *testing.T) {
 		file := module + "/main.go:"
 		at := "\tinterface-satisfaction\t" + file
 		want = append(want,
-			"go://example#E.Error\t"+file+"12:10"+at+"25:18\tsatisfies error",
+			"go://example#E.Error\t"+file+"12:10\tformat-verb-contract\t"+file+"12:10\tformatted through an interface by the runtime and the standard library"+at+"25:18\tsatisfies error",
 			"go://example#E.Timeout\t"+file+"14:10"+at+"25:18\tsatisfies what net asserts through error as Error",
 			"go://example#E.Temporary\t"+file+"16:10"+at+"25:18\tsatisfies what net asserts through error as Error",
 			"go://example#R.Read\t"+file+"20:10"+at+"26:20\tsatisfies io.Reader",

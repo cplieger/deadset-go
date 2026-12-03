@@ -1,8 +1,9 @@
 One program whose structs embed each other through pointers in a cycle, with the
 String method on a struct one member of the cycle embeds, and a struct outside
-the cycle embedding one of its members. Every embedded field on the cycle and the
-one outside it is on a path by which its struct gains String, whichever type of
-the cycle is asked first.
+the cycle embedding one of its members. Every embedded field a production file
+declares is read at its declaration, whatever its type, so each field of the
+cycle and the one outside it is read, A.B among them though no printer selection
+passes through it.
 
 -- go.mod --
 module example.com/printercycle
