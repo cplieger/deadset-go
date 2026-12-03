@@ -76,7 +76,9 @@ func MatrixTests(per []TestClasses) TestClasses {
 	maps.DeleteFunc(matrix.Reached, func(key load.PackageID, _ bool) bool { return matrix.Support[key] })
 	matrix.OwnTests = everywhere(func(one TestClasses, key load.PackageID) bool { return one.OwnTests[key] })
 	vetoed := slices.ContainsFunc(per, func(one TestClasses) bool { return one.vetoed })
-	maps.DeleteFunc(matrix.OwnTests, func(key load.PackageID, _ bool) bool { return vetoed || !matrix.Reached[key] })
+	if vetoed {
+		matrix.OwnTests = make(map[load.PackageID]bool)
+	}
 	return matrix
 }
 
