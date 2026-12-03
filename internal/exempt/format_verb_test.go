@@ -399,6 +399,40 @@ func TestFormatVerbContractReadsAFieldWhosePrinterACgoFileDeclares(t *testing.T)
 	}
 }
 
+// Every embedded field of an embedding cycle that carries a String method is read,
+// with the field of a struct outside the cycle that embeds a member, whatever
+// order the type information is read in.
+func TestFormatVerbContractReadsThePrinterFieldsOfAnEmbeddingCycle(t *testing.T) {
+	t.Parallel()
+	const archive = "printer-fields-cycle.txtar"
+	want := []string{
+		"go://example.com/printercycle#A.B",
+		"go://example.com/printercycle#A.S",
+		"go://example.com/printercycle#B.A",
+		"go://example.com/printercycle#V.B",
+	}
+	for range 8 {
+		in := inputOf(t, archive, Options{})
+		found, err := FormatVerbContractDetector(in)
+		if err != nil {
+			t.Fatalf("FormatVerbContractDetector(%s) error: %v", archive, err)
+		}
+		refs := make(map[inventory.SymbolID]string, len(in.Symbols))
+		for i := range in.Symbols {
+			refs[in.Symbols[i].ID] = in.Symbols[i].Ref
+		}
+		var got []string
+		for i := range found {
+			got = append(got, refs[found[i].ID])
+		}
+		for _, ref := range want {
+			if !slices.Contains(got, ref) {
+				t.Fatalf("FormatVerbContractDetector(%s) retained %v, want %s among them", archive, got, ref)
+			}
+		}
+	}
+}
+
 // A field through which a struct gains a String method only a test file declares
 // is read in a test file, so the evidence does not hold in a production run.
 func TestFormatVerbContractCountsATestDeclaredPrinterAsTestEvidence(t *testing.T) {

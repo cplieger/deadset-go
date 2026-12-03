@@ -1,0 +1,46 @@
+One program whose structs embed each other through pointers in a cycle, with the
+String method on a struct one member of the cycle embeds, and a struct outside
+the cycle embedding one of its members. Every embedded field on the cycle and the
+one outside it is on a path by which its struct gains String, whichever type of
+the cycle is asked first.
+
+-- go.mod --
+module example.com/printercycle
+
+go 1.27.1
+-- main.go --
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+type S struct{}
+
+func (S) String() string { return "s" }
+
+type A struct {
+	*B
+	S
+}
+
+type B struct {
+	*A
+}
+
+type V struct {
+	B
+}
+
+func make1() any { return A{} }
+
+func make2(a *A) any { return V{B{a}} }
+
+func main() {
+	var x any = make1()
+	if len(os.Args) > 5 {
+		x = make2(&A{})
+	}
+	fmt.Fprintln(os.Stdout, x)
+}

@@ -302,14 +302,16 @@ func (s *printerSupply) key(obj *types.TypeName) string {
 
 // of reports whether a value of t, or of the type a pointer t points to, may have
 // a String or Error method, and the position of the test file declaring it where
-// only a test declares one.
+// only a test declares one. A type met again while its answer is in progress, on an
+// embedding cycle, may supply one, so no answer depends on the order types are
+// asked in.
 func (s *printerSupply) of(t types.Type) (ok bool, testAt token.Pos) {
 	t = types.Unalias(t)
 	if pointer, isPointer := t.(*types.Pointer); isPointer {
 		t = types.Unalias(pointer.Elem())
 	}
 	if held, known := s.answers[t]; known {
-		return held.ok && !held.asking, held.testAt
+		return held.ok || held.asking, held.testAt
 	}
 	s.answers[t] = printerAnswer{asking: true}
 	answer := s.ask(t)
