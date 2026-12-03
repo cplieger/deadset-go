@@ -120,6 +120,7 @@ func (in *pass) rootWithheld(found *Finding) bool {
 // pending finding an edge evaluation carries stays, since the merge decides the
 // edge with it ([merge.md]'s rooted languages).
 func (in *pass) publish(result *Result) {
+	result.Reportable = result.Findings
 	if !in.openConsumers || in.unpublished {
 		return
 	}
@@ -134,9 +135,7 @@ func (in *pass) publish(result *Result) {
 		}
 		return kept
 	}
-	result.Findings = keep(result.Findings)
-	result.rootReported = len(result.RootWithheld)
-	result.Withheld = keep(result.Withheld)
+	result.Findings, result.Withheld = keep(result.Findings), keep(result.Withheld)
 	if result.Members == nil {
 		return
 	}
@@ -154,15 +153,6 @@ func (in *pass) publish(result *Result) {
 			delete(result.Members, id)
 		}
 	}
-}
-
-// Unpublished is the findings the run reports before a configured root withholds
-// any from publication ([pass.publish]): every reported finding, and every
-// narrowing finding the root withheld that the run would have reported. Facts a
-// run derives from its findings read these, so a root changes what the report
-// publishes and nothing the facts document carries.
-func (r *Result) Unpublished() []Finding {
-	return slices.Concat(r.Findings, r.RootWithheld[:r.rootReported])
 }
 
 // narrowingCode reports whether code is one of the narrowing kinds'.

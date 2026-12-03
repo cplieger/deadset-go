@@ -140,3 +140,33 @@ func TestAnalyzeReadsATargetBesideAScopeAsItIsSpelled(t *testing.T) {
 		})
 	}
 }
+
+// A scope document's target is read as it is written too: `link/..`, where link
+// leads into another tree, is the parent of where the link leads, so naming the
+// same spelling on the command line agrees with it, and naming the directory the
+// lexical simplification gives is refused as another directory.
+func TestAScopeDocumentsTargetIsReadAsItIsSpelled(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		target string
+		usage  bool
+	}{
+		{name: "the_same_spelling", target: "link/.."},
+		{name: "the_lexical_directory", target: ".", usage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := scopedTrees(t, `{"target": {"kind": "application"}}`, `{"target": {"kind": "application"}}`)
+			if err := os.Symlink(filepath.Join(dir, "target", "internal"), filepath.Join(dir, "link")); err != nil {
+				t.Skipf("this platform makes no symbolic link: %v", err)
+			}
+			writeDocument(t, dir, "scope.json", `{"target": {"id": "example.com/app", "role": "target", "path": "link/.."}}`)
+			var stdout, stderr bytes.Buffer
+			code := invoke(t.Context(), dir, []string{"analyze", "--target=" + tc.target, "--scope=scope.json", "--report=" + filepath.Join(sandbox.Dir(t), "r.json")}, &stdout, &stderr)
+			if got := code == vocab.ExitUsage; got != tc.usage {
+				t.Errorf("analyze --target=%s beside a scope naming link/.. = %d, want usage %v\nstderr: %s", tc.target, code, tc.usage, stderr.String())
+			}
+		})
+	}
+}

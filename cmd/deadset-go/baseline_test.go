@@ -620,6 +620,14 @@ func TestABaselineWriteReadsTheOtherSchemesRowsAsItReplaces(t *testing.T) {
 		if err != nil {
 			t.Fatalf("heldRows = %v", err)
 		}
+		writeDocument(t, filepath.Dir(path), core.BaselineFileName, "{\n  \"baseline\": [\n    "+
+			`{"code": "DS1501", "symbol": "go://example.com/app#Wide", "path": "main.go", "reason": "recorded by deadset-go 1.15.0"},`+"\n    "+tsRow+"\n  ]\n}\n")
+		if err := writeBaseline(t.Context(), path, nil, p, &kept); err != nil {
+			t.Fatalf("writeBaseline over the same Go row reformatted beside a new TypeScript row = %v, want the write", err)
+		}
+		if body, err := os.ReadFile(path); err != nil || !strings.Contains(string(body), "ts://@example/app/src/a.ts#A") || !strings.Contains(string(body), "go://example.com/app#Wide") {
+			t.Errorf("the write left\n%s\n%v, want the kept Go row and the TypeScript row", body, err)
+		}
 		const changed = `{"baseline": []}`
 		writeDocument(t, filepath.Dir(path), core.BaselineFileName, changed)
 		if err := writeBaseline(t.Context(), path, nil, p, &kept); !errors.Is(err, errBaselineChanged) {

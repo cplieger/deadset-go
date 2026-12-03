@@ -161,11 +161,32 @@ func resolve(wire *wireDocument, base string) (Document, error) {
 	return doc, nil
 }
 
-// resolveModule resolves one decoded module against base.
+// resolveModule resolves one decoded module against base, read as it is written
+// with every component intact: where a `..` follows a link, the module is the
+// parent of where the link leads, not the directory a lexical simplification
+// names, and a `..` after a name that does not exist names no directory.
 func resolveModule(w wireModule, base string) (Module, error) {
 	abs, err := filepath.Abs(absolute(w.Path, base))
 	if err != nil {
 		return Module{}, fmt.Errorf("scope: resolve %s: %w", w.Path, err)
+	}
+	spelled := w.Path
+	if !filepath.IsAbs(spelled) && (spelled == "" || !os.IsPathSeparator(spelled[0])) {
+		spelled = base + string(filepath.Separator) + spelled
+	}
+	written, writtenErr := os.Stat(spelled)
+	lexical, lexicalErr := os.Stat(abs)
+	switch {
+	case writtenErr != nil && lexicalErr == nil:
+		return Module{}, namedError{fmt.Errorf("scope: %s, read as written, names no directory that exists: %w", w.Path, writtenErr)}
+	case writtenErr == nil && (lexicalErr != nil || !os.SameFile(written, lexical)):
+		physical, err := filepath.EvalSymlinks(spelled)
+		if err != nil {
+			return Module{}, namedError{fmt.Errorf("scope: resolve %s: %w", w.Path, err)}
+		}
+		if abs, err = filepath.Abs(physical); err != nil {
+			return Module{}, fmt.Errorf("scope: resolve %s: %w", w.Path, err)
+		}
 	}
 	return Module{ID: w.ID, Path: abs}, nil
 }

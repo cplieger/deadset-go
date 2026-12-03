@@ -102,6 +102,35 @@ func (l *Loaded) capRecords(records []specfacts.Binding, caps map[string]facts.C
 	}
 }
 
+// AnswersAGeneratedRPC reports whether a hand-written method of the target answers
+// a generated server or handler interface method, the implementers the facts
+// document names ([Prepared.implementers]).
+func (f *Findings) AnswersAGeneratedRPC() (bool, error) {
+	generated := make(map[string]bool)
+	served := make(map[inventory.SymbolID][]facts.Binding)
+	for i := range f.loads.Len() {
+		one, err := f.loads.At(i)
+		if err != nil {
+			return false, err
+		}
+		held := one.Facts.Generated()
+		for i := range held {
+			generated[held[i].Path] = true
+		}
+		for _, b := range one.Facts.Bindings() {
+			if b.Role == facts.Served && !slices.Contains(served[b.Symbol], b) {
+				served[b.Symbol] = append(served[b.Symbol], b)
+			}
+		}
+	}
+	for _, answering := range f.implementers(served, generated) {
+		if len(answering) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // generatedEntries appends the entry of each generated file whose path seen does
 // not hold yet, and records the path there.
 func generatedEntries(held []specfacts.Generated, generated []facts.Generated, seen map[string]bool) []specfacts.Generated {
@@ -326,7 +355,7 @@ func (f *Findings) pending(ctx context.Context, s *searches) (map[string]*implem
 			next = max(next, n)
 		}
 	}
-	all := found.Result.Unpublished()
+	all := found.Result.Reportable
 	held := make(map[string]*implementerFinding, len(s.order))
 	for _, ref := range s.order {
 		at := slices.IndexFunc(all, func(one findings.Finding) bool { return one.Symbol.Ref == ref })
@@ -397,7 +426,7 @@ func (f *Findings) withoutGenerated(ctx context.Context, s *searches) (*Findings
 // reportedFindings is every finding the report names: its findings and each edge
 // evaluation's pending finding.
 func (f *Findings) reportedFindings() []*findings.Finding {
-	reported := f.Result.Unpublished()
+	reported := f.Result.Reportable
 	all := make([]*findings.Finding, 0, len(reported))
 	for i := range reported {
 		all = append(all, &reported[i])

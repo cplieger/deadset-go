@@ -147,16 +147,13 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 	reporters := &req.Config.Reporters
 	report.Cap(built, reporters.MaxFindings, reporters.BySize)
 
-	var recorded []core.Recorded
-	var kept keptRows
-	if asked.baselineWrite != "" {
-		if kept, err = heldRows(asked.baselineWrite, asked.rooted); err != nil {
-			return failed(ctx, stderr, err)
-		}
-		recorded, err = run.BaselineRows(ctx, found.Prepared, self, kept.rooted)
-		if err != nil {
-			return failed(ctx, stderr, fmt.Errorf("write the baseline: %w", err))
-		}
+	recorded, kept, err := asked.baselineRows(ctx, found, self)
+	if errors.Is(err, errRootedImplementerWrite) {
+		fmt.Fprintf(stderr, "deadset-go: %v\n", err)
+		return vocab.ExitUsage
+	}
+	if err != nil {
+		return failed(ctx, stderr, err)
 	}
 
 	var facts *specfacts.Document
@@ -173,6 +170,34 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 		return failed(writing, stderr, err)
 	}
 	return asked.verdict(built, reporters.FailOn, stderr)
+}
+
+// baselineRows is what a baseline write the invocation asked for records, and what
+// it keeps of the document it replaces ([heldRows]); nothing where it asked for
+// none. A rooted write beside a generated RPC implementer is refused
+// ([errRootedImplementerWrite]).
+func (a *invocation) baselineRows(ctx context.Context, found *run.Findings, self *run.Self) ([]core.Recorded, keptRows, error) {
+	if a.baselineWrite == "" {
+		return nil, keptRows{}, nil
+	}
+	if a.rooted {
+		answers, err := found.AnswersAGeneratedRPC()
+		if err != nil {
+			return nil, keptRows{}, err
+		}
+		if answers {
+			return nil, keptRows{}, errRootedImplementerWrite
+		}
+	}
+	kept, err := heldRows(a.baselineWrite, a.rooted)
+	if err != nil {
+		return nil, keptRows{}, err
+	}
+	recorded, err := run.BaselineRows(ctx, found.Prepared, self, kept.rooted)
+	if err != nil {
+		return nil, keptRows{}, fmt.Errorf("write the baseline: %w", err)
+	}
+	return recorded, kept, nil
 }
 
 // writeAll writes the report, its renderings and baseline ([invocation.write]), then
@@ -422,6 +447,15 @@ func readRows(path string) ([]core.Entry, error) {
 	return held, nil
 }
 
+// errRootedImplementerWrite is a baseline write the run refuses: in a target whose
+// configuration names a root the Go analysis reads, a write records no narrowing
+// row, and where a hand-written method answers a generated RPC, the row a write
+// with no root records can be what keeps that implementer's callees live.
+var errRootedImplementerWrite = errors.New("--baseline-write is refused in a target whose configuration names a root the Go analysis reads " +
+	"while a hand-written method answers a generated RPC: such a write records no unnecessary-export or unnecessary-exposure row, " +
+	"and the row a write with no root records can be what keeps the implementer's callees live; write the baseline with no such root, " +
+	"or keep the document as it is")
+
 // errBaselineChanged is a baseline whose go:// narrowing rows changed while a
 // rooted write's rounds read them.
 var errBaselineChanged = errors.New("its go:// unnecessary-export and unnecessary-exposure rows changed while this write ran; run the write again")
@@ -454,7 +488,9 @@ func writeBaseline(ctx context.Context, path string, recorded []core.Recorded, p
 }
 
 // sameRows reports whether two row lists hold the same rows in the same order,
-// each with the same members as it was written, at the same site.
+// each with the same members as it was written. Where a row is written in the
+// document is no member of it, so a document another analyzer reformatted holds
+// the same rows.
 func sameRows(a, b []core.Entry) bool {
 	same := func(x, y *string) bool { return x == nil && y == nil || x != nil && y != nil && *x == *y }
 	if len(a) != len(b) {
@@ -462,7 +498,7 @@ func sameRows(a, b []core.Entry) bool {
 	}
 	for i := range a {
 		x, y := &a[i], &b[i]
-		if x.Code != y.Code || x.Symbol != y.Symbol || !same(x.Path, y.Path) || !same(x.Reason, y.Reason) || x.Site != y.Site {
+		if x.Code != y.Code || x.Symbol != y.Symbol || !same(x.Path, y.Path) || !same(x.Reason, y.Reason) {
 			return false
 		}
 	}

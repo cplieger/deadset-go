@@ -423,8 +423,13 @@ type Result struct {
 
 	// RootWithheld is every narrowing finding a configured root withheld from
 	// publication ([pass.publish]), which explain names: the report counts none.
-	// The first rootReported of them are the ones the run would have reported.
 	RootWithheld []Finding
+
+	// Reportable is every finding the run reports, in report order, as it stood
+	// before a configured root withheld any from publication ([pass.publish]), so
+	// what a run derives from its findings, the facts document among them, reads
+	// what it reads with no root. It is Findings where no root withholds any.
+	Reportable []Finding
 
 	// Dormant is every record the ledger found dormant, in reading order, which
 	// explain names: the report carries none ([pass.dormant]).
@@ -432,8 +437,6 @@ type Result struct {
 
 	InEffect int
 	Reasons  int
-
-	rootReported int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
