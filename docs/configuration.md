@@ -54,7 +54,8 @@ Reporting.
 | `reporters.formats` | array of `text`, `json`, `github`, `sarif`, `template` | `["text"]` | The renderings written beside the report |
 | `reporters.sort` | `position`, `size` | `position` | The order findings are rendered in. `size` orders by deletable lines, largest first |
 | `reporters.cascade` | `roots`, `full` | `roots` | Whether a rendering lists a dead component's root members or every member |
-| `reporters.max_findings` | integer | `0` | The most findings a rendering prints, `0` being all of them. The report names the number omitted |
+| `reporters.max_findings` | integer | `0` | The most findings a rendering prints, `0` being all of them. The report names the number omitted. A positive count turns off the published-API ceiling, so the report selects and answers its findings as it would without it |
+| `reporters.finite` | boolean | `false` | Set by deadset when it limits the merged report. While it is `true`, the published-API ceiling does not apply |
 | `reporters.fail_on` | `allow`, `warn`, `deny` | `deny` | The lowest severity that fails the run. A finding at `allow` is never reported, so `allow` fails on what `warn` fails on |
 
 Keys this analyzer reads nothing from. It validates each one and prints it in the resolved configuration, so a document that one product refuses every product refuses.

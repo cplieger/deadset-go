@@ -234,6 +234,7 @@ func readConfig(values map[vocab.Key]any, keyed map[vocab.Key]map[string]any) (C
 		read(vocab.KeyReportersSort, &sort),
 		read(vocab.KeyReportersCascade, &cascade),
 		read(vocab.KeyReportersMaxFindings, &c.Reporters.MaxFindings),
+		read(vocab.KeyReportersFinite, &c.Reporters.Finite),
 		read(vocab.KeyReportersFailOn, &c.Reporters.FailOn),
 		decodeValue(keyed[vocab.KeySeverity], &c.Severity),
 	)

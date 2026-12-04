@@ -28,6 +28,7 @@ type pass struct {
 	byRef      map[string]inventory.SymbolID
 	shared     map[string][]inventory.SymbolID // every declaration of a reference two or more declare
 	mains      map[string]bool                 // by [pass.packageKey]
+	ceiling    vocab.Class                     // [pass.publishedCeiling], once read
 	dirs       map[string][]string             // each import path's target-relative package directories
 	children   map[inventory.SymbolID][]inventory.SymbolID
 

@@ -1,0 +1,41 @@
+The library of published-ceiling-peer.txtar with a declared cross-language edge
+naming Kept, so the published-API ceiling leaves Kept's dead component as it is.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- lib/lib.go --
+package lib
+
+// Ping is called by the consumer.
+func Ping() int { return Next }
+
+// Build is called by no declared consumer.
+func Build() *conf { return &conf{} }
+
+type conf struct {
+	unread int
+	kept   int
+}
+
+// Kept is called only by spare.
+func (c *conf) Kept() int { return c.kept + slot }
+
+func spare(c *conf) int { return c.Kept() }
+
+const (
+	slot = iota
+	Next
+)
+-- deadset-edges.json --
+{
+  "description": "Kept is called by the TypeScript side.",
+  "edges": {
+    "wire/Kept": {
+      "because": "generated",
+      "provides": "go://example.com/app/lib#conf.Kept",
+      "used_by": "ts://@example/app/src/wire.ts#kept"
+    }
+  }
+}

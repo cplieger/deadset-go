@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/deadset-go/v2/internal/testsupport/sandbox"
@@ -120,30 +121,168 @@ func TestADevSuppressionOfAnOpenSetsUnusedExportStillMatchesUnderTheCeiling(t *t
 	}
 }
 
-// A baseline rewritten at possible over a dev-written row keeps the row, and the
-// run reads it back with the row in effect and nothing stale.
-func TestABaselineRewrittenAtPossibleKeepsTheOpenSetsRow(t *testing.T) {
-	t.Parallel()
-	const row = `{"baseline": [{"code": "DS1001", "symbol": "go://example.com/target#DeadExport", "path": "lib.go", "reason": "recorded by deadset-go 2.0.0-dev.66"}]}`
-	dir := openConsumerTree(t, "possible", map[string]string{core.BaselineFileName: row})
-	baseline := filepath.Join(dir, "target", core.BaselineFileName)
-	if got := analyzeOpenConsumerTree(t, dir, "--baseline-write="+baseline); got.code != vocab.ExitClean {
-		t.Fatalf("analyze --baseline-write = %d, want %d\nstderr: %s", got.code, vocab.ExitClean, got.stderr)
-	}
-	body, err := os.ReadFile(baseline)
-	if err != nil {
-		t.Fatalf("read the baseline %s: %v", baseline, err)
-	}
-	rows := baselineVectorRows(t, baseline, body)
-	if len(rows) != 1 || rows[0].Code != "DS1001" || rows[0].Symbol != "go://example.com/target#DeadExport" {
-		t.Errorf("the rewritten baseline holds %+v, want the one DS1001 row", rows)
-	}
+// dev66Baseline is the baseline deadset-go 2.0.0-dev.66 writes over
+// [openConsumerTree] at the default minimum, byte for byte, but the version its
+// reason names.
+const dev66Baseline = `{
+  "description": "Recorded findings: a run fails only on a finding this document does not hold. Every reason is the analyzer that recorded the row, never an adjudication.",
+  "baseline": [
+    {
+      "code": "DS1001",
+      "symbol": "go://example.com/target#DeadExport",
+      "path": "lib.go",
+      "reason": "recorded by deadset-go 2.0.0-dev.66"
+    }
+  ]
+}
+`
 
-	got := analyzeOpenConsumerTree(t, dir)
-	if got.code != vocab.ExitClean {
-		t.Fatalf("analyze over the rewritten baseline = %d, want %d\nstderr: %s", got.code, vocab.ExitClean, got.stderr)
+// A baseline dev.66 wrote, rewritten at possible, keeps its row, which the run
+// reads back in effect at possible and dormant at the default. Rewritten at the
+// default, it loses the row the ceiling withholds, so the run then reports the
+// export at possible and withholds it at the default. dev.66 reads that copy as
+// a deny at certain: rolling back after a default rewrite needs the baseline
+// revision written with it.
+func TestADev66BaselineRewrittenAtEitherMinimumReadsBack(t *testing.T) {
+	t.Parallel()
+	type read struct {
+		code, inEffect, withheld int
+		finding                  bool
 	}
-	if totals := envelopeAt(t, got.reportPath).Totals; totals.SuppressionsInEffect != 1 || totals.StaleSuppressions != 0 {
-		t.Errorf("analyze over the rewritten baseline totals %+v, want the row in effect and nothing stale", totals)
+	findings := contractExitCodes(t)["findings"]
+	for name, one := range map[string]struct {
+		rewrite string
+		rows    int
+		reads   map[string]read
+	}{
+		"rewritten at possible": {
+			rewrite: "possible", rows: 1,
+			reads: map[string]read{
+				"possible": {code: vocab.ExitClean, inEffect: 1},
+				"":         {code: vocab.ExitClean},
+			},
+		},
+		"rewritten at the default": {
+			rewrite: "", rows: 0,
+			reads: map[string]read{
+				"possible": {code: findings, finding: true},
+				"":         {code: vocab.ExitClean, withheld: 1},
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := openConsumerTree(t, one.rewrite, map[string]string{core.BaselineFileName: dev66Baseline})
+			baseline := filepath.Join(dir, "target", core.BaselineFileName)
+			if got := analyzeOpenConsumerTree(t, dir, "--baseline-write="+baseline); got.code != vocab.ExitClean {
+				t.Fatalf("analyze --baseline-write = %d, want %d\nstderr: %s", got.code, vocab.ExitClean, got.stderr)
+			}
+			body, err := os.ReadFile(baseline)
+			if err != nil {
+				t.Fatalf("read the baseline %s: %v", baseline, err)
+			}
+			if rows := baselineVectorRows(t, baseline, body); len(rows) != one.rows {
+				t.Fatalf("the rewritten baseline holds %+v, want %d rows", rows, one.rows)
+			}
+			for minimum, want := range one.reads {
+				label := "the default"
+				if minimum != "" {
+					label = minimum
+				}
+				repository := filepath.Join(dir, "target", repositoryDocument)
+				document := `{"target": {"kind": "library"}}`
+				if minimum != "" {
+					document = `{"target": {"kind": "library"}, "analysis": {"min_confidence": "` + minimum + `"}}`
+				}
+				if err := os.WriteFile(repository, []byte(document), 0o600); err != nil {
+					t.Fatalf("Setup: write %s: %v", repository, err)
+				}
+				got := analyzeOpenConsumerTree(t, dir)
+				if got.code != want.code {
+					t.Fatalf("analyze at %s over the rewritten baseline = %d, want %d\nstderr: %s", label, got.code, want.code, got.stderr)
+				}
+				envelope := envelopeAt(t, got.reportPath)
+				totals := envelope.Totals
+				if totals.SuppressionsInEffect != want.inEffect || totals.StaleSuppressions != 0 || totals.Withheld.Possible != want.withheld {
+					t.Errorf("analyze at %s totals %+v, want %d in effect, nothing stale and %d withheld at possible", label, totals, want.inEffect, want.withheld)
+				}
+				if want.finding != (len(envelope.Findings) == 1) {
+					t.Errorf("analyze at %s reports %+v, want a finding %v", label, envelope.Findings, want.finding)
+				}
+				if want.finding {
+					if found := &envelope.Findings[0]; found.Confidence != vocab.Possible || found.Severity != vocab.Deny {
+						t.Errorf("analyze at %s reports %s at %q and %q, want possible and deny", label, found.Symbol.Ref, found.Confidence, found.Severity)
+					}
+				}
+			}
+		})
+	}
+}
+
+// finiteTree is a library whose unused export Resume sorts before the field
+// Options.Stale, which no declared consumer reads, under an open consumer set and
+// the repository document given.
+func finiteTree(t *testing.T, repository string) string {
+	t.Helper()
+
+	return writeModule(t, map[string]string{
+		"target/go.mod": "module example.com/target\n\ngo 1.27.0\n",
+		"target/a.go": "// Package target exports Open, which its consumer calls, and Resume, which no\n" +
+			"// declared consumer calls.\npackage target\n\n// Resume is exported and no declared consumer calls it.\nfunc Resume() {}\n",
+		"target/b.go": "package target\n\n// Options is what Open takes.\ntype Options struct {\n\t// Live is read by Open.\n\tLive int\n" +
+			"\t// Stale is read by no declared consumer.\n\tStale int\n}\n\n// Open is called by the consumer.\nfunc Open(o Options) int { return o.Live }\n",
+		"target/" + repositoryDocument: repository,
+		"consumer/go.mod": "module example.com/consumer\n\ngo 1.27.0\n\n" +
+			"require example.com/target v0.0.0\n\nreplace example.com/target => ../target\n",
+		"consumer/main.go": "// Command consumer calls Open.\npackage main\n\nimport \"example.com/target\"\n\n" +
+			"func main() { println(target.Open(target.Options{Live: 1})) }\n",
+		"scope.json": `{
+  "target": {"id": "example.com/target", "role": "target", "path": "target"},
+  "consumers": [{"id": "example.com/consumer", "role": "consumer", "path": "consumer"}]
+}
+`,
+	})
+}
+
+// A finite report takes no published-API ceiling, so under a positive maximum it
+// selects and answers exactly as the analyzer did before the ceiling (deadset-go
+// 2.0.0-dev.66 prints DS1001 on Resume at certain and omits Options.Stale), and a
+// report deadset marks finite reports both at certain.
+func TestAFiniteReportSelectsAndAnswersAsWithoutTheCeiling(t *testing.T) {
+	t.Parallel()
+	for name, one := range map[string]struct {
+		repository string
+		want       []string
+		omitted    int
+	}{
+		"max_findings 1": {
+			repository: `{"target": {"kind": "library"}, "reporters": {"max_findings": 1}}`,
+			want:       []string{"DS1001 Resume certain"},
+			omitted:    1,
+		},
+		"reporters.finite": {
+			repository: `{"target": {"kind": "library"}, "reporters": {"finite": true}}`,
+			want:       []string{"DS1001 Resume certain", "DS1003 Options.Stale certain"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := analyzeOpenConsumerTree(t, finiteTree(t, one.repository))
+			if want := contractExitCodes(t)["findings"]; got.code != want {
+				t.Fatalf("analyze = %d, want %d\nstderr: %s", got.code, want, got.stderr)
+			}
+			envelope := envelopeAt(t, got.reportPath)
+			named := make([]string, 0, len(envelope.Findings))
+			for i := range envelope.Findings {
+				found := &envelope.Findings[i]
+				named = append(named, string(found.Code)+" "+found.Symbol.Name+" "+string(found.Confidence))
+			}
+			totals := envelope.Totals
+			if !slices.Equal(named, one.want) || totals.Omitted != one.omitted || totals.Findings != 2 ||
+				totals.Withheld.Possible != 0 || totals.Withheld.Probable != 0 {
+				t.Errorf("the run reports %v with %+v, want %v, %d omitted, 2 findings and nothing withheld",
+					named, totals, one.want, one.omitted)
+			}
+		})
 	}
 }

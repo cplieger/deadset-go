@@ -3,6 +3,7 @@ package findings
 import (
 	"testing"
 
+	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -123,4 +124,121 @@ func TestTheMinimumWithholdsACappedRootWithItsComponent(t *testing.T) {
 		t.Errorf("conf.kept is in component %q and (*conf).Kept in %q root=%v, want the field to fall with the root", kept.Component.ID, export.Component.ID, export.Component.Root)
 	}
 	findingOf(t, result.Findings, vocab.UnusedMember, "conf.unread")
+}
+
+// reportedConfidences is each finding as its code, its name and its confidence.
+func reportedConfidences(findings []Finding) map[string]vocab.Class {
+	held := make(map[string]vocab.Class, len(findings))
+	for i := range findings {
+		held[string(findings[i].Code)+" "+findings[i].Symbol.Name] = findings[i].Confidence
+	}
+	return held
+}
+
+// A capped unused export that is no root of its dead component lowers the whole
+// component through the component cap, and the held component beneath it with it,
+// so every minimum withholds or reports the component whole.
+func TestACappedExportThatIsNoRootLowersItsWholeComponent(t *testing.T) {
+	t.Parallel()
+	peers := []string{"DS1001 (*conf).Kept", "DS1002 spare", "DS1003 conf.kept", "DS1002 slot"}
+	for _, minimum := range []vocab.Class{vocab.Possible, vocab.Probable, vocab.Certain} {
+		t.Run(string(minimum), func(t *testing.T) {
+			t.Parallel()
+			resolved := libraryConfig()
+			resolved.Analysis.MinConfidence = minimum
+			consumers := Consumers{Declared: []string{theConsumer}, Loaded: []string{theConsumer}}
+			result := computed(t, inputOf(t, "published-ceiling-peer.txtar", resolved, consumers), declarationEmitters())
+
+			reported, withheld := reportedConfidences(result.Findings), reportedConfidences(result.Withheld)
+			for _, peer := range peers {
+				if minimum == vocab.Possible {
+					if got, held := reported[peer]; !held || got != vocab.Possible {
+						t.Errorf("at possible the pass reports %s at %q (reported %v), want possible", peer, got, held)
+					}
+					continue
+				}
+				if got, held := reported[peer]; held {
+					t.Errorf("at %s the pass reports %s at %q, want it withheld with its component", minimum, peer, got)
+				}
+				if got := withheld[peer]; got != vocab.Possible {
+					t.Errorf("at %s the pass withholds %s at %q, want possible", minimum, peer, got)
+				}
+			}
+			if got := reported["DS1003 conf.unread"]; got != vocab.Certain {
+				t.Errorf("the pass reports conf.unread at %q, want certain: it is no member of the capped component", got)
+			}
+			if minimum == vocab.Possible {
+				slot := findingOf(t, result.Findings, vocab.UnusedUnexported, "slot")
+				kept := findingOf(t, result.Findings, vocab.UnusedExported, "(*conf).Kept")
+				if slot.Component.ID == kept.Component.ID {
+					t.Errorf("slot is in Kept's component %q, want the held component of its own", kept.Component.ID)
+				}
+			}
+		})
+	}
+}
+
+// A dead component holding an endpoint of a declared cross-language edge keeps the
+// confidence it has without the published-API ceiling, so the pending finding and
+// every member the merge resolves with it read as they did before the ceiling.
+func TestTheCeilingLeavesADeadComponentHoldingAnEdgeEndpoint(t *testing.T) {
+	t.Parallel()
+	for _, minimum := range []vocab.Class{vocab.Possible, vocab.Probable} {
+		t.Run(string(minimum), func(t *testing.T) {
+			t.Parallel()
+			resolved := libraryConfig()
+			resolved.Analysis.MinConfidence = minimum
+			in := edged(t, "published-ceiling-edge.txtar", resolved)
+			in.Consumers = Consumers{Declared: []string{theConsumer}, Loaded: []string{theConsumer}}
+			result := computed(t, in, declarationEmitters())
+
+			var pending *Finding
+			for i := range result.Evaluations {
+				if result.Evaluations[i].Finding != nil {
+					pending = result.Evaluations[i].Finding
+				}
+			}
+			if pending == nil || pending.Code != vocab.UnusedExported || pending.Confidence != vocab.Certain {
+				t.Fatalf("the edge evaluations carry %+v, want the pending DS1001 about Kept at certain", asNamed(result.Evaluations))
+			}
+			reported := reportedConfidences(result.Findings)
+			for _, peer := range []string{"DS1002 spare", "DS1003 conf.kept", "DS1002 slot"} {
+				if got := reported[peer]; got != vocab.Certain {
+					t.Errorf("the pass reports %s at %q, want certain as without the ceiling", peer, got)
+				}
+			}
+			if minimum == vocab.Possible {
+				if got := reported["DS1001 Build"]; got != vocab.Possible {
+					t.Errorf("the pass reports Build at %q, want possible: its component holds no edge endpoint", got)
+				}
+			}
+		})
+	}
+}
+
+// A report the run keeps to a positive maximum finding count, or that deadset
+// marks finite, takes no published-API ceiling, so its selection and its answers
+// are the ones the run gives without it.
+func TestAFiniteReportTakesNoCeiling(t *testing.T) {
+	t.Parallel()
+	for name, finite := range map[string]func(*config.Config){
+		"a positive maximum": func(c *config.Config) { c.Reporters.MaxFindings = 1 },
+		"reporters.finite":   func(c *config.Config) { c.Reporters.Finite = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resolved := libraryConfig()
+			resolved.Analysis.MinConfidence = vocab.Probable
+			finite(&resolved)
+			consumers := Consumers{Declared: []string{theConsumer}, Loaded: []string{theConsumer}}
+			result := computed(t, inputOf(t, "published-ceiling.txtar", resolved, consumers), declarationEmitters())
+
+			if got := findingOf(t, result.Findings, vocab.UnusedExported, "Resume").Confidence; got != vocab.Certain {
+				t.Errorf("the pass reports Resume at %q, want certain", got)
+			}
+			if len(result.Withheld) != 0 {
+				t.Errorf("the pass withholds %v, want nothing", summary(result.Withheld))
+			}
+		})
+	}
 }

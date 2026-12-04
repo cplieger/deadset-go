@@ -1,0 +1,33 @@
+A library whose exported method Kept, of the unexported type Build returns, is
+called only by the unexported spare, which nothing calls, so the dead component is
+rooted at spare and Kept is a member that is no root. Kept alone reads the field
+kept and the constant slot, whose deletion would move the live Next, so slot is a
+held component beneath Kept's.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- lib/lib.go --
+package lib
+
+// Ping is called by the consumer.
+func Ping() int { return Next }
+
+// Build is called by no declared consumer.
+func Build() *conf { return &conf{} }
+
+type conf struct {
+	unread int
+	kept   int
+}
+
+// Kept is called only by spare.
+func (c *conf) Kept() int { return c.kept + slot }
+
+func spare(c *conf) int { return c.Kept() }
+
+const (
+	slot = iota
+	Next
+)

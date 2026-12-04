@@ -42,7 +42,7 @@ Beyond the reference set, a symbol is held live by a root or by an exemption cla
 
 An exported declaration that is not a member of a type and that no reference names, in the target or in any loaded consumer.
 
-The kind reports nothing for a library whose published API is open world, because a caller the analysis cannot see may reference the symbol. The published API is open world when the run holds no consumer information, or when a consumer the scope document declared did not load. An application reports it. A library reports it at `certain` when its configuration declares the consumer set complete and every declared consumer loaded, and at `possible`, hidden at the default minimum confidence with every finding that falls with it, when the run declares consumers but not that the set is complete.
+An application reports it at `certain`. For a library, a caller the analysis cannot see may reference the symbol, so the finding is at most the published-API ceiling: `certain` when the configuration declares the consumer set complete and every declared consumer loaded, `probable` when exactly one declared consumer did not load, and `possible` otherwise, a run with no consumer information included. Other evidence, such as a name literal, can lower it further. The default minimum confidence, `probable`, hides a `possible` finding and every finding that falls with it, and `--min-confidence=possible` shows them. A report that `reporters.max_findings` limits, and a dead component holding a symbol a declared cross-language edge names, take no ceiling.
 
 ### DS1002 unused-unexported
 

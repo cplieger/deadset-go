@@ -219,6 +219,10 @@ type Finding struct {
 	// its own, but for the possible [pass.capTestUsed] lowers it to alone.
 	shared vocab.Class
 
+	// ceiled marks a finding whose shared confidence [pass.capPublished] lowered,
+	// which seeds its component's cap even where it is no root ([rootFloors]).
+	ceiled bool
+
 	// local marks a finding about a declaration a function body makes, which the
 	// inventory does not hold: the enclosing declaration's reference names it, as it
 	// names a part, and reference counting inside the body decided it.

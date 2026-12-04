@@ -94,6 +94,11 @@ type Reporters struct {
 	Formats     []vocab.Format
 	MaxFindings int
 
+	// Finite holds where the report the run writes keeps a positive maximum
+	// finding count that deadset applies to the merged report
+	// (reporters.finite).
+	Finite bool
+
 	// BySize puts the largest deletion first, and CascadeFull names every
 	// member of a dead component rather than its roots.
 	BySize      bool
