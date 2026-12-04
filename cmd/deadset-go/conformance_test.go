@@ -100,10 +100,10 @@ func TestTheDeclaredGapsNameTheProductAndTheCorpusTheyAnswer(t *testing.T) {
 			continue
 		}
 		exercised := slices.ContainsFunc(fixture.Expect.Expect, func(row corpus.Row) bool {
-			return (gap.Symbol == "" || gap.Symbol == row.Symbol) && slices.Contains(corpus.Capabilities(&row), gap.Capability)
+			return gap.Symbol == row.Symbol && row.Report == gap.Capability
 		})
 		if !exercised {
-			t.Errorf("%s declares a gap on %s in %s, and no expectation it names exercises that capability", conformanceGapsFile, gap.Capability, gap.Fixture)
+			t.Errorf("%s declares a gap on %s in %s, and no code row of that symbol reports it", conformanceGapsFile, gap.Capability, gap.Fixture)
 		}
 	}
 }

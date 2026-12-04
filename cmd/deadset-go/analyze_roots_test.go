@@ -33,17 +33,23 @@ func TestAnalyzeReadsOnlyTheConfiguredRootsOfItsOwnLanguage(t *testing.T) {
 	}
 }
 
-func TestPrintRootsReadsOnlyTheConfiguredRootsOfItsOwnLanguage(t *testing.T) {
+// TestPrintVerbsReadOnlyTheConfiguredRootsOfTheirOwnLanguage holds both print
+// verbs to the exit codes contract/cli.json lists for them, 0, 2 and 3: a
+// configured root that names nothing is written to stderr by its issue kind,
+// and the verb still exits 0, because only analyze reports findings.
+func TestPrintVerbsReadOnlyTheConfiguredRootsOfTheirOwnLanguage(t *testing.T) {
 	t.Parallel()
 	dir := applicationModule(t, otherLanguageRoots)
 
-	var stdout, stderr bytes.Buffer
-	if got := invoke(t.Context(), "", []string{"print-roots", "--target=" + dir}, &stdout, &stderr); got != vocab.ExitFindings {
-		t.Fatalf("print-roots with other languages' roots = %d, want %d\nstderr: %q", got, vocab.ExitFindings, stderr.String())
-	}
-	want := string(vocab.UnmatchedRoot) + ": roots.patterns names nothing: go://example.com/app#Absent\n"
-	if got := stderr.String(); got != want {
-		t.Errorf("print-roots with other languages' roots wrote %q to stderr, want %q", got, want)
+	for _, verb := range []string{"print-roots", "print-retained"} {
+		var stdout, stderr bytes.Buffer
+		if got := invoke(t.Context(), "", []string{verb, "--target=" + dir}, &stdout, &stderr); got != vocab.ExitClean {
+			t.Errorf("%s with other languages' roots = %d, want %d\nstderr: %q", verb, got, vocab.ExitClean, stderr.String())
+		}
+		want := string(vocab.UnmatchedRoot) + ": roots.patterns names nothing: go://example.com/app#Absent\n"
+		if got := stderr.String(); got != want {
+			t.Errorf("%s with other languages' roots wrote %q to stderr, want %q", verb, got, want)
+		}
 	}
 }
 

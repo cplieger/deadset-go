@@ -116,7 +116,7 @@ func TestConformanceCorpus(t *testing.T) {
 	}
 	results, err := corpus.Run(t.Context(), spec.Corpus,
 		corpusAnalyzer(),
-		corpus.Options{Gaps: gaps.Gaps, Jobs: corpusJobs, Scratch: sandbox.Dir(t)})
+		corpus.Options{Gaps: &corpus.Declared{Rows: gaps.Gaps, Held: gaps.Held}, Jobs: corpusJobs, Scratch: sandbox.Dir(t)})
 	if err != nil {
 		t.Fatalf("corpus.Run = %v, want the results document", err)
 	}
@@ -128,12 +128,12 @@ func TestConformanceCorpus(t *testing.T) {
 		if err := sandbox.WriteGolden(resultsFile, got, 0o600); err != nil {
 			t.Fatalf("write %s: %v", resultsFile, err)
 		}
+		if err := writeConformanceCounts(results); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	for _, row := range results.Fixtures {
-		if row.Result == corpus.Pending {
-			continue
-		}
 		if row.Result == corpus.Fail && row.Message != "" {
 			t.Errorf("%s: %s", row.Fixture, row.Message)
 		}
@@ -188,7 +188,7 @@ func TestTheCorpusRunAnswersThroughTheBuiltCommandWhereProcessIsSet(t *testing.T
 }
 
 // TestCommandLineVectors runs every command-line vector naming this analyzer
-// through the built command; a pending case reports what it awaits.
+// through the built command.
 func TestCommandLineVectors(t *testing.T) {
 	t.Parallel()
 	results, err := corpus.RunCases(t.Context(), spec.Vectors, product, corpus.Analyzer{Command: []string{binary}})

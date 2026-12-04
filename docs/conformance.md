@@ -14,15 +14,21 @@ A consumer that requires a particular contract version reads it from that output
 
 ## The conformance corpus
 
-The contract publishes a conformance corpus, a set of fixtures each carrying its own expectation, and deadset-go runs it as part of its own test suite. The corpus version this analyzer answers is 6.5.0, which publishes 664 fixtures, and the run answers the 272 fixtures of it that carry a Go rendering. 270 of them pass, 2 are pending, none is a gap and none fails. A pending fixture states a rule the contract has adopted and this release does not meet yet, and its `expect.json` names the rule; the run records what the analyzer answers and fails on none of them.
+The contract publishes a conformance corpus, a set of fixtures each carrying its own expectation, and deadset-go runs it as part of its own test suite. <!-- conformance-counts -->The corpus version this analyzer answers is 7.0.0, which publishes 698 fixtures, and the run answers the 279 fixtures of it that carry a Go rendering, with the result fail: 278 pass, none is a gap and 1 fails, and 1 known false finding is held.<!-- /conformance-counts --> Every fixture is answered at `possible` and, where it states a threshold or none, again in that view, and a finding the corpus does not expect fails it. The corpus run rewrites that sentence from the results document it commits, and a test holds the two equal.
 
 Every report names the result in its `analyzer.conformance` block, with the corpus version answered and the digest of the results document the corpus run wrote. `describe` prints the same record. That document, `conformance-results.json` at the repository root, names the version of the build that ran the corpus. Under the test suite that version is `0.0.0-devel`, so the committed document is reproducible from the source at its commit, and its digest binds the record to that source. A merge admits a report whose result is a pass and no other, so a consumer gating on conformance reads that block rather than assuming one.
 
 ### Declared gaps
 
-A capability this analyzer does not implement is declared rather than silently absent. The declarations live in `conformance.json` at the repository root, one row per fixture and capability, each naming the capability and the reason. A capability is an issue-kind code or an exemption class. An expectation the analyzer neither answers nor declares here is a failure of the corpus run rather than a gap.
+A finding this analyzer does not produce yet is declared rather than silently absent. The declarations live in `conformance.json` at the repository root. Each gap names one code row of one fixture, its issue-kind code as the capability, the rule of the analysis pages that states the finding, and the reason. The corpus run admits a gap only where the analyzer's last tagged release already lacked that finding, by its committed results record, and fails a gap whose row the analyzer now answers. An expectation the analyzer neither answers nor declares here is a failure of the corpus run rather than a gap.
 
-At corpus version 6.5.0 this analyzer declares no gap, so `conformance.json` carries an empty list and the `declared_gaps` member of every report is empty.
+This analyzer declares no gap, so `conformance.json` carries an empty list and the `declared_gaps` member of every report is empty.
+
+### Held findings
+
+A known false finding this analyzer reports is held rather than hidden. `conformance.json` lists it under `held`, frozen to the code, symbol, confidence, file and line that were measured, with the bug-ledger entry that tracks its fix. The corpus run counts exactly that finding as expected and fails the fixture once it no longer appears, so the entry goes with the fix. A results record with a held finding is a pass for a development release and never for a stable one.
+
+One finding is held: `DS1301` on `body.Inner` in the fixture `encoding-reflection-interface-field-store-shapes`, at `possible`. The encoder reads that field through the interface-typed `request.Body`, so the field is live and the finding is false.
 
 Four codes of the contract are outside this analyzer, and none of them is a gap in its Go coverage. `DS1004`, `DS1503` and `DS9006` apply to TypeScript and JavaScript, so the corpus fixtures for them carry no Go rendering, and `DS9005` is reported by the orchestrator's merge from the edge evaluations this analyzer publishes. All four are listed in [Issue kinds](kinds.md#kinds-this-analyzer-does-not-report). The four exemption classes the contract declares for TypeScript alone are outside this analyzer for the same reason. The nine Go classes are all implemented and are in [Exemption classes](exemptions.md).
 

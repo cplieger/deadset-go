@@ -77,7 +77,8 @@ func namedUnbuilt(w io.Writer, unbuilt []load.Unbuilt) {
 }
 
 // printLines writes the answer of a print verb, one line each, then every configured
-// root that names nothing on stderr by its issue kind, which fails the run.
+// root that names nothing on stderr by its issue kind. The verb still exits clean:
+// contract/cli.json gives the print verbs no findings exit, which analyze alone has.
 func printLines(stdout, stderr io.Writer, verb string, lines []string, unmatched []roots.Unmatched) int {
 	for _, line := range lines {
 		if _, err := fmt.Fprintln(stdout, line); err != nil {
@@ -86,9 +87,6 @@ func printLines(stdout, stderr io.Writer, verb string, lines []string, unmatched
 	}
 	for _, one := range unmatched {
 		fmt.Fprintf(stderr, "%s: roots.patterns names nothing: %s\n", vocab.UnmatchedRoot, one.Source)
-	}
-	if len(unmatched) > 0 {
-		return vocab.ExitFindings
 	}
 	return vocab.ExitClean
 }

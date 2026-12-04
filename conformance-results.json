@@ -1,17 +1,17 @@
 {
-  "corpus_version": "6.5.0",
+  "corpus_version": "7.0.0",
   "product": {
     "name": "deadset-go",
     "version": "0.0.0-devel",
     "language": "go"
   },
-  "result": "pass",
+  "result": "fail",
   "totals": {
-    "fixtures": 272,
-    "pass": 270,
+    "fixtures": 279,
+    "pass": 278,
     "gap": 0,
-    "fail": 0,
-    "pending": 2
+    "fail": 1,
+    "held": 1
   },
   "fixtures": [
     {
@@ -909,7 +909,7 @@
     },
     {
       "fixture": "dead-store-overwritten-on-every-branch",
-      "result": "pending",
+      "result": "pass",
       "expectations": [
         {
           "symbol": "Initial",
@@ -930,6 +930,101 @@
           "result": "pass",
           "actual": {
             "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "declaration-per-platform-no-edge-names",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "encode",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -983,7 +1078,12 @@
           "symbol": "Mobile",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -1355,7 +1455,12 @@
           "symbol": "Name",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -1475,6 +1580,48 @@
       "expectations": [
         {
           "symbol": "contentType",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "edge-side-naming-a-declaration-per-platform",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
           "result": "pass",
           "actual": {
             "report": "none"
@@ -2429,6 +2576,70 @@
       "unexpected": []
     },
     {
+      "fixture": "encoding-reflection-interface-assertion-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-an-interface-of-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "cell.Get",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        },
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "encoding-reflection-interface-conversion-set",
       "result": "pass",
       "expectations": [
@@ -2581,7 +2792,8 @@
           }
         }
       ],
-      "unexpected": []
+      "unexpected": [],
+      "held": 1
     },
     {
       "fixture": "encoding-reflection-interface-method-result",
@@ -3119,6 +3331,18 @@
       "fixture": "encoding-reflection-template-in-a-library",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "Render",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "T8.page.Body",
           "result": "pass",
@@ -3893,6 +4117,38 @@
       "fixture": "encoding-reflection-type-assert-on-a-field",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-type-assert-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "seq.Range",
           "result": "pass",
@@ -5069,6 +5325,18 @@
       "result": "pass",
       "expectations": [
         {
+          "symbol": "Check",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "End",
           "result": "pass",
           "actual": {
@@ -5125,6 +5393,30 @@
           }
         },
         {
+          "symbol": "Ranked",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Report",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Spare",
           "result": "pass",
           "actual": {
@@ -5165,6 +5457,18 @@
             "suppressed": true,
             "stale": false
           }
+        },
+        {
+          "symbol": "Toned",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
         }
       ],
       "unexpected": []
@@ -5173,6 +5477,42 @@
       "fixture": "enum-group-only-by-a-decoding-method",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "FormatText",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "errorKind.String",
+          "result": "pass",
+          "actual": {
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "format.MarshalText",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "formatSpare",
           "result": "pass",
@@ -5204,6 +5544,30 @@
             "confidence": "certain",
             "reachability_class": "certain",
             "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "labels",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "mode.UnmarshalText",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
           },
           "suppression": {
             "suppressed": true,
@@ -6040,6 +6404,90 @@
       "result": "pass",
       "expectations": [
         {
+          "symbol": "Default",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Ends",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Levels.High",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Meter.Read",
+          "result": "pass",
+          "actual": {
+            "report": "DS1202",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "New",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Shade",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Table.Top",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "hushMid",
           "result": "pass",
           "actual": {
@@ -6065,6 +6513,18 @@
           }
         },
         {
+          "symbol": "mixer.Loud",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "moodMid",
           "result": "pass",
           "actual": {
@@ -6082,6 +6542,18 @@
             "retained_by": [
               "enum-group"
             ]
+          }
+        },
+        {
+          "symbol": "shade.Dark",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -6111,6 +6583,42 @@
       "fixture": "enum-group-value-an-importer-holds",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "Dark",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Default",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "High",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "Hush.Mid",
           "result": "pass",
@@ -6163,6 +6671,30 @@
           }
         },
         {
+          "symbol": "KindA",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "KindB",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Level.Mid",
           "result": "pass",
           "actual": {
@@ -6170,6 +6702,18 @@
             "retained_by": [
               "enum-group"
             ]
+          }
+        },
+        {
+          "symbol": "Levels.Highest",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -6203,6 +6747,42 @@
           }
         },
         {
+          "symbol": "Loudest",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Meter.Read",
+          "result": "pass",
+          "actual": {
+            "report": "DS1202",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Mixer",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Mood.Mid",
           "result": "pass",
           "actual": {
@@ -6210,6 +6790,42 @@
             "retained_by": [
               "enum-group"
             ]
+          }
+        },
+        {
+          "symbol": "MoodHappy",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "MoodSad",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "New",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -6233,6 +6849,18 @@
           }
         },
         {
+          "symbol": "Quiet",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Rank.Mid",
           "result": "pass",
           "actual": {
@@ -6240,6 +6868,18 @@
             "retained_by": [
               "enum-group"
             ]
+          }
+        },
+        {
+          "symbol": "Set",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -6267,6 +6907,18 @@
           }
         },
         {
+          "symbol": "Table.Top",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Volume.Mid",
           "result": "pass",
           "actual": {
@@ -6274,6 +6926,66 @@
             "retained_by": [
               "enum-group"
             ]
+          }
+        },
+        {
+          "symbol": "kindTail",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "moodTail",
+          "result": "pass",
+          "actual": {
+            "report": "DS1005",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "player.Loud",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "volumeA",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "volumeZ",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -6283,6 +6995,30 @@
       "fixture": "enum-group-value-an-importer-makes",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "Dark",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Kind.String",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "kindHidden",
           "result": "pass",
@@ -9724,6 +10460,63 @@
       "unexpected": []
     },
     {
+      "fixture": "linkname-remote-function-and-dead-neighbor",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "impl",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "neighbor",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "symbol_kind": "function",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "pull",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "shared",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "total",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "local-constant-and-type",
       "result": "pass",
       "expectations": [
@@ -9913,16 +10706,19 @@
       "unexpected": []
     },
     {
-      "fixture": "member-held-only-by-a-possible-class",
-      "result": "pending",
+      "fixture": "member-held-by-a-certain-and-a-possible-class",
+      "result": "pass",
       "expectations": [
         {
           "symbol": "handler.Ping",
-          "result": "fail",
+          "result": "pass",
           "actual": {
-            "report": "none"
-          },
-          "message": "want DS1003 as the finding at target/main.go:8, got none"
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection",
+              "reflective-lookup"
+            ]
+          }
         }
       ],
       "unexpected": []
@@ -12122,28 +12918,48 @@
           "symbol": "BothOnFirstLine",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "HeldAbove",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "HeldByEntry",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "ReadsEverything",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -12162,7 +12978,24 @@
           "symbol": "TrailingMethod",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Wrapped",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -13192,14 +14025,24 @@
           "symbol": "Count",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "Exposed",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1003",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -13296,6 +14139,18 @@
           }
         },
         {
+          "symbol": "Bundle",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Counter.registerInto",
           "result": "pass",
           "actual": {
@@ -13303,6 +14158,42 @@
             "retained_by": [
               "interface-satisfaction"
             ]
+          }
+        },
+        {
+          "symbol": "Debug",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Default",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Describe",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -13372,6 +14263,18 @@
           }
         },
         {
+          "symbol": "Mute",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Name.String",
           "result": "pass",
           "actual": {
@@ -13379,6 +14282,30 @@
             "retained_by": [
               "interface-satisfaction"
             ]
+          }
+        },
+        {
+          "symbol": "NewPlain",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "NewTally",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -13412,6 +14339,66 @@
           }
         },
         {
+          "symbol": "Registry.MustRegister",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Report",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Sample",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "ScoreAll",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "Shelf",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Spare.reset",
           "result": "pass",
           "actual": {
@@ -13426,6 +14413,18 @@
           }
         },
         {
+          "symbol": "Station",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
           "symbol": "Trace.attach",
           "result": "pass",
           "actual": {
@@ -13433,6 +14432,30 @@
             "retained_by": [
               "interface-satisfaction"
             ]
+          }
+        },
+        {
+          "symbol": "Track",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "dock.Moor",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -13473,6 +14496,18 @@
             "symbol_kind": "method",
             "confidence": "certain",
             "reachability_class": "certain"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "shelf",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "possible"
           },
           "suppression": {
             "suppressed": true,
@@ -14731,6 +15766,18 @@
               }
             ]
           }
+        },
+        {
+          "symbol": "Use",
+          "result": "pass",
+          "actual": {
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
         }
       ],
       "unexpected": []
@@ -15107,7 +16154,12 @@
           "symbol": "Fetch",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -17102,14 +18154,24 @@
           "symbol": "Sample",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "Seeded",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -17131,7 +18193,12 @@
           "symbol": "Start",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1103",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
@@ -17281,28 +18348,48 @@
           "symbol": "Make",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1102",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "Shared",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1001",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "TestMake",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1103",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         },
         {
           "symbol": "shared",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1002",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -17549,7 +18636,12 @@
           "symbol": "spelled",
           "result": "pass",
           "actual": {
-            "report": "none"
+            "report": "DS1002",
+            "confidence": "possible"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -18043,6 +19135,13 @@
         }
       ],
       "unexpected": []
+    },
+    {
+      "fixture": "unnameable-only-caller-go",
+      "result": "fail",
+      "expectations": [],
+      "unexpected": [],
+      "message": "want exit 3, got 0; want --facts left absent, got a file there; want --report left absent, got a file there; want exactly one class line, got 0; want a line starting \"run failure: unreportable-path: \" naming caller\\u{7F}.go, got \"\""
     },
     {
       "fixture": "unnecessary-export-external-test",

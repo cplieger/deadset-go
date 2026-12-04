@@ -1,7 +1,18 @@
 {
-  "corpus_version": "6.5.0",
+  "corpus_version": "7.0.0",
   "product": {
     "name": "deadset-go"
   },
-  "gaps": []
+  "gaps": [],
+  "held": [
+    {
+      "fixture": "encoding-reflection-interface-field-store-shapes",
+      "symbol": "go://example.com/target#body.Inner",
+      "code": "DS1301",
+      "confidence": "possible",
+      "file": "target/main.go",
+      "line": 20,
+      "ledger": "x2-held-go-interface-field-inner"
+    }
+  ]
 }

@@ -910,8 +910,8 @@ func TestPrintRootsReportsEveryConfiguredStringThatNamesNothing(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	args := []string{"print-roots", "--target=" + dir}
-	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitFindings {
-		t.Fatalf("invoke(%q) = %d, want %d for a configured string that names nothing\nstderr: %q", args, got, vocab.ExitFindings, stderr.String())
+	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitClean {
+		t.Fatalf("invoke(%q) = %d, want %d for a configured string that names nothing, which the print verbs write to stderr and exit clean on\nstderr: %q", args, got, vocab.ExitClean, stderr.String())
 	}
 
 	// The roots the run did find are printed: the unmatched string is a finding
@@ -1163,8 +1163,8 @@ func TestPrintRetainedReportsEveryConfiguredStringThatNamesNothing(t *testing.T)
 
 	var stdout, stderr bytes.Buffer
 	args := []string{"print-retained", "--target=" + dir}
-	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitFindings {
-		t.Fatalf("invoke(%q) = %d, want %d for a configured root that names nothing\nstderr: %q", args, got, vocab.ExitFindings, stderr.String())
+	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitClean {
+		t.Fatalf("invoke(%q) = %d, want %d for a configured root that names nothing, which the print verbs write to stderr and exit clean on\nstderr: %q", args, got, vocab.ExitClean, stderr.String())
 	}
 
 	// The root set is what the sweep decided the candidates against, so a root
@@ -1431,9 +1431,9 @@ func TestPrintRootsReportsNoConfiguredStringOneConfigurationOfTheMatrixMatched(t
 
 	var stdout, stderr bytes.Buffer
 	args := []string{"print-roots", "--target=" + dir}
-	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitFindings {
-		t.Fatalf("invoke(%q) = %d, want %d for the one configured string no configuration matched\nstderr: %q",
-			args, got, vocab.ExitFindings, stderr.String())
+	if got := invoke(t.Context(), "", args, &stdout, &stderr); got != vocab.ExitClean {
+		t.Fatalf("invoke(%q) = %d, want %d for the one configured string no configuration matched, which the print verbs write to stderr and exit clean on\nstderr: %q",
+			args, got, vocab.ExitClean, stderr.String())
 	}
 
 	want := "go://example.com/app#Elevated\tconfigured\tgo://example.com/app#Elevated\twindows-amd64\n"

@@ -113,7 +113,7 @@ The report follows the [deadset contract](https://github.com/cplieger/deadset-sp
 
 ## Related projects
 
-deadset-go implements the [deadset contract](https://github.com/cplieger/deadset-spec), which fixes the issue codes, the report schema and the exit codes. It answers all 272 of the contract's conformance fixtures that carry a Go rendering: 270 pass and 2 are pending a rule the contract has adopted and this release does not meet yet. Every report names that result.
+deadset-go implements the [deadset contract](https://github.com/cplieger/deadset-spec), which fixes the issue codes, the report schema and the exit codes. <!-- conformance-counts -->It answers all 279 of the contract's conformance fixtures that carry a Go rendering, with the result fail: 278 pass, none is a gap and 1 fails, and 1 known false finding is held. Every report names that result.<!-- /conformance-counts -->
 
 - [deadset-ts](https://github.com/cplieger/deadset-ts) is the same analysis for TypeScript and JavaScript.
 - [deadset](https://github.com/cplieger/deadset) runs both analyzers as one command and merges their reports, resolving the references between Go and TypeScript code.
