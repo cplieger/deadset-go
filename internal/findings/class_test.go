@@ -153,9 +153,9 @@ func TestTheCorpusConversionFixtureIsCertainWithItsConsumerLoaded(t *testing.T) 
 	t.Parallel()
 	const fixture = "interface-satisfaction-conversion"
 	in := corpusInput(t, fixture, libraryConfig())
-	if in.Consumers.Complete {
-		t.Fatal("Setup: the fixture's run declares the consumer set complete, so this test would pin the old rule")
-	}
+	// The run is held to an open consumer set whatever the fixture declares, so the
+	// class is pinned without the completeness declaration.
+	in.Consumers.Complete = false
 	if !slices.Equal(in.Consumers.Loaded, []string{"example.com/consumer"}) {
 		t.Fatalf("Setup: the run loaded the consumers %v, want the fixture's own consumer module",
 			in.Consumers.Loaded)
@@ -167,15 +167,15 @@ func TestTheCorpusConversionFixtureIsCertainWithItsConsumerLoaded(t *testing.T) 
 			"go://example.com/target#DeadExport", got, vocab.Certain)
 	}
 
-	// The expectation's row for the same declaration is a finding: the
-	// unreferenced-exported kind reports over a published API whose declared
-	// consumers all loaded, which is the fixture's run, and the completeness
-	// declaration the fixture does not carry decides nothing about it.
+	// The unreferenced-exported kind reports the same declaration with the class
+	// certain, which the completeness declaration decides nothing about, and the
+	// confidence possible: the published-API ceiling of an open set
+	// ([pass.publishedCeiling]) caps the finding's own confidence alone.
 	result := computed(t, in, packageEmitters())
 	found := findingOf(t, result.Findings, vocab.UnusedExported, "DeadExport")
-	if found.Class != vocab.Certain || found.Confidence != vocab.Certain {
-		t.Errorf("the pass reports %s with the class %q and the confidence %q, want %q for both",
-			found.Symbol.Ref, found.Class, found.Confidence, vocab.Certain)
+	if found.Class != vocab.Certain || found.Confidence != vocab.Possible {
+		t.Errorf("the pass reports %s with the class %q and the confidence %q, want %q and %q",
+			found.Symbol.Ref, found.Class, found.Confidence, vocab.Certain, vocab.Possible)
 	}
 	if !slices.Equal(found.ConsumersLoaded, []string{"example.com/consumer"}) {
 		t.Errorf("the pass reports %s naming the loaded consumers %v, want the fixture's own consumer module",

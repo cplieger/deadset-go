@@ -1,6 +1,8 @@
 package findings
 
 import (
+	"slices"
+
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -93,5 +95,50 @@ func (in *pass) capHeld(least map[string]vocab.Class) {
 				}
 			}
 		}
+	}
+}
+
+// publishedCeiling is the published-API ceiling of grammar/analysis/confidence.md
+// (confidence.36) for this run: where the consumer set is declared complete and
+// names at least one consumer, certain when every distinct declared consumer
+// loaded, probable when exactly one did not and possible otherwise; possible for an
+// open or empty set, which an undeclared consumer may extend. A declared consumer
+// the run does not record as loaded counts as one that did not load.
+func (in *pass) publishedCeiling() vocab.Class {
+	declared := slices.Clone(in.Consumers.Declared)
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	if !in.Consumers.Complete || len(declared) == 0 {
+		return vocab.Possible
+	}
+	failed := 0
+	for _, id := range declared {
+		if !slices.Contains(in.Consumers.Loaded, id) {
+			failed++
+		}
+	}
+	switch failed {
+	case 0:
+		return vocab.Certain
+	case 1:
+		return vocab.Probable
+	default:
+		return vocab.Possible
+	}
+}
+
+// capPublished lowers each unused-export finding about the published API
+// ([pass.publishedSubject]) to [pass.publishedCeiling], after [pass.cohere]. The
+// lowering is the finding's own, as [pass.capTestUsed]'s is: shared, the class and
+// every other finding keep what they had, so no component cap moves with it.
+func (in *pass) capPublished(findings []Finding) {
+	ceiling := in.publishedCeiling()
+	for i := range findings {
+		found := &findings[i]
+		if found.Code != vocab.UnusedExported || found.id == "" || found.local ||
+			shapeOf(found.Symbol.Kind) != shapeDeclaration || !in.publishedSubject(found.id) {
+			continue
+		}
+		found.Confidence = lower(found.Confidence, ceiling)
 	}
 }

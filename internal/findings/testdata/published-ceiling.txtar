@@ -1,0 +1,25 @@
+A library exporting Open, which the consumer calls, Resume, which nothing calls,
+and Options, whose field Stale nothing reads, so the published-API ceiling lowers
+the unused-export finding about Resume alone.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- lib/lib.go --
+package lib
+
+// Options is what Open takes.
+type Options struct {
+	// Live is read by Open.
+	Live int
+
+	// Stale is read by nothing.
+	Stale int
+}
+
+// Open is called by the consumer.
+func Open(o Options) int { return o.Live }
+
+// Resume is called by no declared consumer.
+func Resume() {}

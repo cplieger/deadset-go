@@ -47,38 +47,59 @@ func lower(c, other vocab.Class) vocab.Class {
 // dropped module requires, and for an export a left-out package may name. Otherwise
 // it is certain for an application subject, an unexported, test-file or
 // non-importable declaration, a type parameter and a [pass.hiddenMember]; a
-// library's other export is certain, probable or possible as consumers loaded.
+// library's other export, its published API ([pass.publishedSubject]), is certain,
+// probable or possible as consumers loaded. The confidence of an unused-export
+// finding about it is capped further by [pass.capPublished].
 func (in *pass) classOf(id inventory.SymbolID) vocab.Class {
-	symbol := in.symbol(id)
+	if class, decided := in.ownClass(in.symbol(id)); decided {
+		return class
+	}
 	switch {
-	case symbol == nil:
-		return vocab.Certain
-	case in.unreadBeside(symbol):
-		return vocab.Possible
-	case in.unlinkedApplicationPackage(symbol):
-		return vocab.Possible
-	case !symbol.Exported:
-		return vocab.Certain
-	case in.typeParameterSubject(symbol):
-		return vocab.Certain
-	case symbol.InTestFile:
-		return vocab.Certain
-	case in.leftOutReaches(symbol):
-		return vocab.Possible
-	case !in.importable(symbol):
-		return vocab.Certain
-	case in.hiddenMember(symbol):
-		return vocab.Certain
-	case in.unanalysedConsumer(symbol):
-		return vocab.Possible
-	case in.Config == nil || in.Config.Target.Kind != report.TargetKindLibrary:
-		return vocab.Certain
 	case in.everyConsumerLoaded():
 		return vocab.Certain
 	case len(in.Consumers.Declared) > 0:
 		return vocab.Probable
 	default:
 		return vocab.Possible
+	}
+}
+
+// publishedSubject reports whether one declaration is the published API
+// [pass.classOf] classes by the consumers alone: the declarations no earlier arm
+// of [pass.ownClass] decides.
+func (in *pass) publishedSubject(id inventory.SymbolID) bool {
+	_, decided := in.ownClass(in.symbol(id))
+	return !decided
+}
+
+// ownClass is the class of one declaration where something other than the
+// consumers decides it, and false where only the consumers do.
+func (in *pass) ownClass(symbol *inventory.Symbol) (vocab.Class, bool) {
+	switch {
+	case symbol == nil:
+		return vocab.Certain, true
+	case in.unreadBeside(symbol):
+		return vocab.Possible, true
+	case in.unlinkedApplicationPackage(symbol):
+		return vocab.Possible, true
+	case !symbol.Exported:
+		return vocab.Certain, true
+	case in.typeParameterSubject(symbol):
+		return vocab.Certain, true
+	case symbol.InTestFile:
+		return vocab.Certain, true
+	case in.leftOutReaches(symbol):
+		return vocab.Possible, true
+	case !in.importable(symbol):
+		return vocab.Certain, true
+	case in.hiddenMember(symbol):
+		return vocab.Certain, true
+	case in.unanalysedConsumer(symbol):
+		return vocab.Possible, true
+	case in.Config == nil || in.Config.Target.Kind != report.TargetKindLibrary:
+		return vocab.Certain, true
+	default:
+		return "", false
 	}
 }
 
@@ -165,8 +186,9 @@ func (in *pass) publishedAPI(symbol *inventory.Symbol) bool {
 }
 
 // everyConsumerLoaded reports whether the run declared at least one consumer and
-// loaded every one it declared, which is what makes a library's published surface
-// as known as an application's.
+// loaded every one it declared, which makes the reachability class of a library's
+// published surface certain. The confidence of an unused-export finding about it
+// also reads whether the set is declared complete ([pass.publishedCeiling]).
 //
 // A run that declared none has no consumer information, whatever the configuration
 // says about the set being complete: the class is what the analysis loaded rather
@@ -200,9 +222,10 @@ func (in *pass) importable(symbol *inventory.Symbol) bool {
 // narrowing kinds need: narrowing a published declaration says no consumer outside
 // the set exists, and only the declaration supplies that.
 //
-// It is not the reachability class's rule: a published surface whose declared
-// consumers all loaded is as known as an application's whether or not the set is
-// declared complete, which is what the class is about.
+// It is not the reachability class's rule: the class of a published surface whose
+// declared consumers all loaded is certain whether or not the set is declared
+// complete. The published-API ceiling ([pass.publishedCeiling]) reads the
+// declaration as well, with its own count of the consumers that did not load.
 func (in *pass) consumersLoaded() bool {
 	return in.Consumers.Complete && in.everyDeclaredLoaded()
 }

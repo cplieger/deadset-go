@@ -488,6 +488,7 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 		return Result{}, err
 	}
 	in.cohere(findings)
+	in.capPublished(findings)
 	in.dialed = in.dial(findings)
 	ledger, would, err := in.decide(findings, skipped, emitters)
 	if err != nil {

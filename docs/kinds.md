@@ -42,7 +42,7 @@ Beyond the reference set, a symbol is held live by a root or by an exemption cla
 
 An exported declaration that is not a member of a type and that no reference names, in the target or in any loaded consumer.
 
-The kind reports nothing for a library whose published API is open world, because a caller the analysis cannot see may reference the symbol. The published API is open world when the run holds no consumer information, or when a consumer the scope document declared did not load. An application reports it, and so does a library whose declared consumers all loaded or whose configuration declares the consumer set complete.
+The kind reports nothing for a library whose published API is open world, because a caller the analysis cannot see may reference the symbol. The published API is open world when the run holds no consumer information, or when a consumer the scope document declared did not load. An application reports it. A library reports it at `certain` when its configuration declares the consumer set complete and every declared consumer loaded, and at `possible`, hidden at the default minimum confidence, when the run declares consumers but not that the set is complete.
 
 ### DS1002 unused-unexported
 

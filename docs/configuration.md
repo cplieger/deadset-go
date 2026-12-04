@@ -37,7 +37,7 @@ The analysis.
 | `analysis.matrix.complete` | boolean | `false` | Declares that the platform entries of `analysis.configurations` are every configuration the target builds, which `DS1601` needs |
 | `analysis.template_dirs` | array of strings | `[]` | Directories, relative to the target root, the `template-field` exemption scans |
 | `analysis.template_delimiters` | object with `left` and `right` | `{{` and `}}` | The action delimiters that scan parses a template with |
-| `consumers.complete` | boolean | `false` | Declares that every consumer of the published API is declared, which the narrowing kinds need |
+| `consumers.complete` | boolean | `false` | Declares that every consumer of the published API is declared, which the narrowing kinds need. Without it, an unused export of the published API is at most `possible` |
 | `roots.patterns` | array of strings | `[]` | Symbol references, or patterns over them, whose matches are roots |
 
 Severity and exemptions.

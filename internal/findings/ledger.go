@@ -29,6 +29,7 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 			return nil, nil, err
 		}
 		from.cohere(would)
+		from.capPublished(would)
 		from.dialed = from.dial(would)
 	}
 
