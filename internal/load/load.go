@@ -541,10 +541,7 @@ func loadPackages(ctx context.Context, trees *syntaxCache, c *Configuration, spe
 	}
 	pkgs = dropUnreadErrors(pkgs, spec)
 	if diagnostics = collect(pkgs, spec.top.root, spec.dir); len(diagnostics) > 0 {
-		if refused := spec.top.hiddenCause(spec, "", pkgs); refused != nil {
-			return nil, nil, nil, refused
-		}
-		if refused := setupFailures(diagnostics, expectedModules(spec.file, pkgs)); refused != nil {
+		if refused := listingRefusal(spec, pkgs, diagnostics); refused != nil {
 			return nil, nil, nil, refused
 		}
 		return nil, nil, diagnostics, nil
@@ -559,6 +556,48 @@ func loadPackages(ctx context.Context, trees *syntaxCache, c *Configuration, spe
 		return nil, nil, diagnostics, nil
 	}
 	return pkgs, unlisted, nil, nil
+}
+
+// listingRefusal is the failure a listing that reported diagnostics ends with
+// before any type check, or nil where its diagnostics are the load's own: a
+// package directory no report can name ([unreportableDirs]), a hidden entry the
+// toolchain read as absent ([Topology.hiddenCause]), then a setup failure of the
+// project ([setupFailures]).
+func listingRefusal(spec *loadSpec, pkgs []*packages.Package, diagnostics []Diagnostic) error {
+	if refused := unreportableDirs(spec.top, pkgs); refused != nil {
+		return refused
+	}
+	if refused := spec.top.hiddenCause(spec, "", pkgs); refused != nil {
+		return refused
+	}
+	if refused := setupFailures(diagnostics, expectedModules(spec.file, pkgs)); refused != nil {
+		return refused
+	}
+	return nil
+}
+
+// unreportableDirs is the run failure unreportable-path naming every package
+// directory of a unit whose import path holds a character in U+0000 to U+001F or
+// U+007F, which the toolchain refuses as a malformed import path before it lists
+// a file there, so the run names the directory a report could not name a file of
+// ([failure.UnreportablePaths]); nil where no listed package's path holds one. A
+// path below no unit's module path is named as the import path.
+func unreportableDirs(top *Topology, pkgs []*packages.Package) *failure.Error {
+	var dirs []string
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if len(p.Errors) == 0 || !strings.ContainsFunc(p.PkgPath, failure.Unreportable) {
+			return
+		}
+		for i := range top.Units {
+			unit := &top.Units[i]
+			if rest, below := scope.UnderName(unit.Path, p.PkgPath); unit.Path != "" && below {
+				dirs = append(dirs, top.Rel(filepath.Join(unit.Dir, filepath.FromSlash(rest))))
+				return
+			}
+		}
+		dirs = append(dirs, p.PkgPath)
+	})
+	return failure.UnreportablePaths(dirs)
 }
 
 // dropTestLinkRefusals clears, from every test binary the listing synthesized, the

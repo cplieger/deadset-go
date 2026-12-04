@@ -38,6 +38,9 @@ func (f *Findings) Report(self *Self) (*report.Report, error) {
 	for i := range notes {
 		notes[i].Path = findings.ReportedPath(notes[i].Path)
 	}
+	if err := f.unreportablePaths(notes); err != nil {
+		return nil, err
+	}
 	reported := make([]report.Finding, len(f.Result.Findings))
 	for i := range f.Result.Findings {
 		reported[i] = f.Result.Findings[i].Document()

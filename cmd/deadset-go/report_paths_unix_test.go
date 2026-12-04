@@ -4,23 +4,28 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/cplieger/deadset-go/v2/internal/failure"
 	"github.com/cplieger/deadset-go/v2/internal/testsupport/sandbox"
 	spec "github.com/cplieger/deadset-spec/v8"
 	"github.com/cplieger/deadset-spec/v8/report"
+	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
 // pathClasses is one file name per class of character a reference spells apart:
 // a C0 control, a C1 control, a bidirectional control, the line separator, a
 // space, % and #. A report path and a baseline row hold each as the file name
-// does, and their path form refuses only a C0 control or DEL, so a run that writes
-// a baseline naming such a file refuses the baseline it wrote with exit 2.
+// does, and their path form refuses only a C0 control or DEL, so a run over a file
+// whose name holds one ends with the run failure unreportable-path before it
+// writes a report or a baseline.
 var pathClasses = []struct {
 	label  string
 	name   string
@@ -116,8 +121,14 @@ func TestAFileNameOfEveryClassIsReportedAsTheFileNamesIt(t *testing.T) {
 			baseline := filepath.Join(sandbox.Dir(t), "baseline.json")
 			got := runAnalyze(t, dir, "--format=text", "--format=sarif", "--baseline-write="+baseline)
 			if class.faults {
-				if got.code != 2 || !strings.Contains(got.stderr, "want a path relative to the target root") {
-					t.Fatalf("analyze exited %d, want 2 refusing the baseline's path: %s", got.code, got.stderr)
+				if got.code != vocab.ExitFailure || !strings.Contains(got.stderr, vocab.RunFailurePrefix+vocab.RunUnreportablePath+": ") ||
+					!strings.Contains(got.stderr, failure.EscapePath(class.name)) {
+					t.Fatalf("analyze exited %d, want %d naming %s as unreportable-path: %s", got.code, vocab.ExitFailure, failure.EscapePath(class.name), got.stderr)
+				}
+				for _, path := range []string{got.reportPath, baseline} {
+					if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+						t.Errorf("analyze left %s present (%v), want no document written beside the run failure", path, err)
+					}
 				}
 				return
 			}

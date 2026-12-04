@@ -158,20 +158,7 @@ func newArtifactFacts(in *pass) *artifactFacts {
 
 // read adds one configuration's answers.
 func (f *artifactFacts) read(one *Configured) {
-	under := ignoredUnder(one.Result)
-	if f.configurations == 0 {
-		f.ignored = under
-	}
-	for path := range f.ignored {
-		if _, also := under[path]; !also {
-			delete(f.ignored, path)
-		}
-	}
-	if one.Result != nil {
-		for _, path := range one.Result.ExcludedByCgo {
-			f.cgo[path] = true
-		}
-	}
+	f.readIgnored(one)
 	for i := range f.in.Modules {
 		m := &f.in.Modules[i]
 		unit := unitOf(one.Result, m.Dir)
@@ -187,6 +174,54 @@ func (f *artifactFacts) read(one *Configured) {
 		}
 	}
 	f.configurations++
+}
+
+// readIgnored narrows the ignored files to those one configuration also ignored,
+// and adds the files it excluded by cgo, before [artifactFacts.read] counts it.
+func (f *artifactFacts) readIgnored(one *Configured) {
+	under := ignoredUnder(one.Result)
+	if f.configurations == 0 {
+		f.ignored = under
+	}
+	for path := range f.ignored {
+		if _, also := under[path]; !also {
+			delete(f.ignored, path)
+		}
+	}
+	if one.Result != nil {
+		for _, path := range one.Result.ExcludedByCgo {
+			f.cgo[path] = true
+		}
+	}
+}
+
+// NeverBuiltPaths is the target-relative path of every file [vocab.FileNeverBuilt]
+// reports over the configurations of in, in path order: none unless the matrix is
+// listed and declared complete, and neither a file excluded by cgo nor one only the
+// ignore tag excludes. It reads in's Config, Root and Per alone, so a run can hold
+// those paths to the report's path form before any finding is computed.
+func NeverBuiltPaths(in *Input) ([]string, error) {
+	p := &pass{Input: in}
+	if !completeMatrix(p) {
+		return nil, nil
+	}
+	p.artifacts = &artifactFacts{in: p, cgo: make(map[string]bool)}
+	if err := each(in.Per, func(_ int, one *Configured) error {
+		p.artifacts.readIgnored(one)
+		p.artifacts.configurations++
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	files, err := neverBuilt(p)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(files))
+	for i := range files {
+		paths[i] = files[i].path
+	}
+	return paths, nil
 }
 
 // agreement is what every configuration read so far answers about the unit of one

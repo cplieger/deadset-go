@@ -5,12 +5,12 @@
     "version": "0.0.0-devel",
     "language": "go"
   },
-  "result": "fail",
+  "result": "pass",
   "totals": {
     "fixtures": 279,
-    "pass": 278,
+    "pass": 279,
     "gap": 0,
-    "fail": 1,
+    "fail": 0,
     "held": 1
   },
   "fixtures": [
@@ -19138,10 +19138,9 @@
     },
     {
       "fixture": "unnameable-only-caller-go",
-      "result": "fail",
+      "result": "pass",
       "expectations": [],
-      "unexpected": [],
-      "message": "want exit 3, got 0; want --facts left absent, got a file there; want --report left absent, got a file there; want exactly one class line, got 0; want a line starting \"run failure: unreportable-path: \" naming caller\\u{7F}.go, got \"\""
+      "unexpected": []
     },
     {
       "fixture": "unnecessary-export-external-test",
