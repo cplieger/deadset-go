@@ -1,0 +1,25 @@
+A library exporting Open, which the consumer calls, and Build, which nothing
+calls and which returns the unexported conf, whose method Kept alone reads the
+field kept, so the published-API ceiling that lowers Kept withholds the field
+with it.
+
+-- go.mod --
+module example.com/app
+
+go 1.27
+-- lib/lib.go --
+package lib
+
+// Open is called by the consumer.
+func Open() int { return 1 }
+
+// Build is called by no declared consumer.
+func Build() *conf { return &conf{} }
+
+type conf struct {
+	unread int
+	kept   int
+}
+
+// Kept is the one reader of kept, and nothing calls it.
+func (c *conf) Kept() int { return c.kept }

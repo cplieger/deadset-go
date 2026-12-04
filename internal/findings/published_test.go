@@ -100,3 +100,27 @@ func TestTheCeilingLowersOnlyTheUnusedExportFindingOfAnOpenSet(t *testing.T) {
 		})
 	}
 }
+
+func TestTheMinimumWithholdsACappedRootWithItsComponent(t *testing.T) {
+	t.Parallel()
+	resolved := libraryConfig()
+	resolved.Analysis.MinConfidence = vocab.Probable
+	consumers := Consumers{Declared: []string{theConsumer}, Loaded: []string{theConsumer}}
+	in := inputOf(t, "published-ceiling-component.txtar", resolved, consumers)
+
+	result := computed(t, in, declarationEmitters())
+
+	for _, name := range []string{"(*conf).Kept", "conf.kept"} {
+		for i := range result.Findings {
+			if result.Findings[i].Symbol.Name == name {
+				t.Errorf("the pass reports %s %s at the default minimum, want it withheld with the capped root's component", result.Findings[i].Code, name)
+			}
+		}
+	}
+	kept := findingOf(t, result.Withheld, vocab.UnusedMember, "conf.kept")
+	export := findingOf(t, result.Withheld, vocab.UnusedExported, "(*conf).Kept")
+	if kept.Component.ID != export.Component.ID || !export.Component.Root {
+		t.Errorf("conf.kept is in component %q and (*conf).Kept in %q root=%v, want the field to fall with the root", kept.Component.ID, export.Component.ID, export.Component.Root)
+	}
+	findingOf(t, result.Findings, vocab.UnusedMember, "conf.unread")
+}

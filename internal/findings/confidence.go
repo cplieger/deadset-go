@@ -128,9 +128,10 @@ func (in *pass) publishedCeiling() vocab.Class {
 }
 
 // capPublished lowers each unused-export finding about the published API
-// ([pass.publishedSubject]) to [pass.publishedCeiling], after [pass.cohere]. The
-// lowering is the finding's own, as [pass.capTestUsed]'s is: shared, the class and
-// every other finding keep what they had, so no component cap moves with it.
+// ([pass.publishedSubject]) to [pass.publishedCeiling], before [pass.cohere]. Its
+// class keeps what it had. Shared is lowered with the confidence, so the component
+// cap carries the ceiling to every finding of the root's dead component and the
+// minimum withholds or reports that component whole, as confidence.28 states.
 func (in *pass) capPublished(findings []Finding) {
 	ceiling := in.publishedCeiling()
 	for i := range findings {
@@ -140,5 +141,6 @@ func (in *pass) capPublished(findings []Finding) {
 			continue
 		}
 		found.Confidence = lower(found.Confidence, ceiling)
+		found.shared = lower(found.shared, ceiling)
 	}
 }

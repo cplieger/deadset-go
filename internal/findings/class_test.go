@@ -170,7 +170,7 @@ func TestTheCorpusConversionFixtureIsCertainWithItsConsumerLoaded(t *testing.T) 
 	// The unreferenced-exported kind reports the same declaration with the class
 	// certain, which the completeness declaration decides nothing about, and the
 	// confidence possible: the published-API ceiling of an open set
-	// ([pass.publishedCeiling]) caps the finding's own confidence alone.
+	// ([pass.publishedCeiling]) caps its confidence, and its class keeps certain.
 	result := computed(t, in, packageEmitters())
 	found := findingOf(t, result.Findings, vocab.UnusedExported, "DeadExport")
 	if found.Class != vocab.Certain || found.Confidence != vocab.Possible {
