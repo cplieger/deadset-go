@@ -13,8 +13,9 @@ import (
 // form refuses ([failure.UnreportablePaths]), or nil where none does: each listed,
 // compiled and test source of every configuration, each file
 // [vocab.FileNeverBuilt] reports ([findings.NeverBuiltPaths]), each file excluded
-// by cgo, the directory of each module file and each note's path. It runs before the report is
-// built, so nothing is written beside it.
+// by cgo, the directory of each module file, each note's path and each finding's position,
+// which for a configuration finding names the configuration document the invocation
+// named. It runs before the report is built, so nothing is written beside it.
 func (f *Findings) unreportablePaths(notes []report.Note) error {
 	paths, err := f.sourcePaths()
 	if err != nil {
@@ -39,6 +40,9 @@ func (f *Findings) unreportablePaths(notes []report.Note) error {
 	}
 	for i := range notes {
 		paths = append(paths, notes[i].Path)
+	}
+	for i := range f.Result.Findings {
+		paths = append(paths, f.Result.Findings[i].Document().Position.Path)
 	}
 	if refused := failure.UnreportablePaths(paths); refused != nil {
 		return refused

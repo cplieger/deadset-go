@@ -3,6 +3,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -149,6 +151,28 @@ func TestAnalyzeEndsAPathTheReportCannotNameAsUnreportablePath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A configuration document the invocation names whose name holds a character in
+// U+0000 to U+001F or U+007F ends the run with unreportable-path where a
+// configuration finding would name it at its position, and runs where none does.
+func TestAnalyzeEndsAConfigurationDocumentTheReportCannotNameAsUnreportablePath(t *testing.T) {
+	t.Parallel()
+	const document = "c\x01.json"
+	tree := maps.Clone(unreportableModule)
+	tree[document] = `{"target": {"kind": "application"}, "roots": {"patterns": ["go://example.com/app#nothing"]}}`
+	tree["quiet\x01.json"] = `{"target": {"kind": "application"}}`
+	dir := writeModule(t, tree)
+	out := sandbox.Dir(t)
+	got := invokedIn(t, dir, "analyze", "--target=.", "--config="+document, "--report="+filepath.Join(out, "report.json"))
+	wantUnreportable(t, "analyze naming "+document, got, `c\u{1}.json`)
+	if _, err := os.Stat(filepath.Join(out, "report.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("analyze naming %s left a report (%v), want none", document, err)
+	}
+	quiet := invokedIn(t, dir, "analyze", "--target=.", "--config=quiet\x01.json", "--report="+filepath.Join(out, "quiet.json"))
+	if quiet.code == vocab.ExitFailure {
+		t.Errorf("analyze naming a document no finding names = %d, want a report\nstderr:\n%s", quiet.code, quiet.stderr)
 	}
 }
 
