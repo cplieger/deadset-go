@@ -247,12 +247,17 @@ func nameable(runDir string, consumers []scope.Module) []scope.Module {
 
 // relativeTo is one path relative to the directory the run was invoked from,
 // runDir, with forward slashes, so two runs over one tree on two machines write the
-// same bytes; a path outside that directory has no spelling a report carries.
+// same bytes; a path outside that directory, or one holding a character the
+// report's path form refuses, has no spelling a report carries.
 func relativeTo(runDir, path string) (string, error) {
 	relative, inside := scope.RootOf(runDir).PlaceEntry(path)
 	if !inside {
 		return "", failure.Wrap(vocab.RunUnreportablePath, fmt.Errorf("a report names %s relative to the directory the run was invoked from, and %s does not contain it",
 			path, runDir))
 	}
-	return findings.ReportedPath(relative), nil
+	reported := findings.ReportedPath(relative)
+	if refused := failure.UnreportablePaths([]string{reported}); refused != nil {
+		return "", refused
+	}
+	return reported, nil
 }

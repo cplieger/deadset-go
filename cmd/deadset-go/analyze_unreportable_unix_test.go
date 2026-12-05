@@ -189,6 +189,26 @@ func TestPrintVerbsEndASourceTheReportCannotNameAsUnreportablePath(t *testing.T)
 	}
 }
 
+// A target directory whose name holds a character in U+0000 to U+001F or U+007F
+// has no spelling as the report's target root, so the run ends with
+// unreportable-path naming it escaped, as the report would spell it.
+func TestAnalyzeEndsATargetTheReportCannotNameAsUnreportablePath(t *testing.T) {
+	t.Parallel()
+	parent := sandbox.Dir(t)
+	target := filepath.Join(parent, "t\x01")
+	for name, body := range unreportableModule {
+		path := filepath.Join(target, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
+		if err := sandbox.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatalf("Setup: %v", err)
+		}
+	}
+	got := invokedIn(t, parent, "analyze", "--target=t\x01", "--report="+filepath.Join(parent, "report.json"))
+	wantUnreportable(t, "analyze over the target t\\x01", got, `t\u{1}`)
+}
+
 // A path the report never names runs as before: a file only the ignore tag
 // excludes, which no finding reports even under a complete matrix, an ignored file
 // under a listed matrix not declared complete, which reports no never-built file,
