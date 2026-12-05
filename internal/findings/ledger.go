@@ -65,9 +65,9 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 // held is the hold of a record that claims no finding (suppression.md
 // "Staleness"): the sweep retained the record's declaration, every exemption
 // that retained it is of a class whose confidence is possible, and the record's
-// code is one Go reports about a dead declaration. A use leaves the declaration
-// live without exemptions, so the sweep retains nothing there. Nil where the
-// sweep retained nothing.
+// code is the one [pass.heldCode] gives the declaration. A use leaves the
+// declaration live without exemptions, so the sweep retains nothing there. Nil
+// where the sweep retained nothing.
 func (in *pass) held() func(record *core.Record) bool {
 	if in.Sweep == nil || len(in.Sweep.Retained) == 0 {
 		return nil
@@ -83,10 +83,30 @@ func (in *pass) held() func(record *core.Record) bool {
 		only[e.ID] = possible[e.Class] && (weak || !seen)
 	}
 	return func(record *core.Record) bool {
-		kind, live := vocab.KindOf(record.Code)
-		return live && only[inventory.SymbolID(record.Bound)] && kind.AppliesTo(vocab.Go) &&
-			kind.Subject == vocab.SubjectDeclaration && !kind.HoldsLive
+		id := inventory.SymbolID(record.Bound)
+		code := in.heldCode(id)
+		return only[id] && code != "" && record.Code == code
 	}
+}
+
+// heldCode is the code a declaration the sweep retained would carry were it dead,
+// read from its shape alone: the member kind, the kind its visibility selects, or
+// the unreachable-export kind for an export nothing outside can import. It is
+// empty wherever another rule could judge the declaration (a reference of any
+// file names it, a test file or a deprecation marker, a blank, an interface, an
+// enumerated constant, a type parameter, a dead container), so no record there
+// is held and dev's verdict stands.
+func (in *pass) heldCode(id inventory.SymbolID) vocab.Code {
+	symbol := in.symbol(id)
+	if symbol == nil || in.referenced[id] || symbol.Blank || symbol.InTestFile || in.deprecated[id] ||
+		interfaceDeclaration(symbol.Kind) || in.enumMember(symbol) || in.typeParameterSubject(symbol) ||
+		in.deadParent(symbol) {
+		return ""
+	}
+	if code := in.shapeCode(symbol); code != "" {
+		return code
+	}
+	return vocab.UnreachableExport
 }
 
 // withdrawn is the pass over the sweep with every mark withdrawn, sharing every fact

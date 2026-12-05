@@ -18812,6 +18812,30 @@
       "result": "pass",
       "expectations": [
         {
+          "symbol": "EnumDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
+          "symbol": "FaceDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
           "symbol": "GoneEntry",
           "result": "pass",
           "actual": {
@@ -18876,6 +18900,18 @@
         },
         {
           "symbol": "ReadDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
+          "symbol": "SiblingDirective",
           "result": "pass",
           "actual": {
             "report": "DS9003",
