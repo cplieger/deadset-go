@@ -58,7 +58,35 @@ func (in *pass) decide(found, skipped []Finding, emitters map[vocab.Code]Emitter
 		Allows: func(code vocab.Code) bool {
 			return code.Live() && in.Config.EffectiveSeverity(code) == vocab.Allow
 		},
+		Held: in.held(),
 	}), findings, nil
+}
+
+// held is the hold of a record that claims no finding (suppression.md
+// "Staleness"): the sweep retained the record's declaration, every exemption
+// that retained it is of a class whose confidence is possible, and the record's
+// code is one Go reports about a dead declaration. A use leaves the declaration
+// live without exemptions, so the sweep retains nothing there. Nil where the
+// sweep retained nothing.
+func (in *pass) held() func(record *core.Record) bool {
+	if in.Sweep == nil || len(in.Sweep.Retained) == 0 {
+		return nil
+	}
+	possible := make(map[string]bool)
+	for _, class := range vocab.ExemptionClasses() {
+		possible[string(class.Name)] = class.Confidence == vocab.Possible
+	}
+	only := make(map[inventory.SymbolID]bool)
+	for i := range in.Sweep.Retained {
+		e := &in.Sweep.Retained[i]
+		weak, seen := only[e.ID]
+		only[e.ID] = possible[e.Class] && (weak || !seen)
+	}
+	return func(record *core.Record) bool {
+		kind, live := vocab.KindOf(record.Code)
+		return live && only[inventory.SymbolID(record.Bound)] && kind.AppliesTo(vocab.Go) &&
+			kind.Subject == vocab.SubjectDeclaration && !kind.HoldsLive
+	}
 }
 
 // withdrawn is the pass over the sweep with every mark withdrawn, sharing every fact
@@ -130,26 +158,13 @@ func (in *pass) ledgerFinding(found *Finding) *core.Finding {
 // reading order, naming every stale code of the site, because a maintainer edits
 // one line, then [core.Beside] over would as the ledger decided it.
 func (in *pass) stale(ledger *core.Ledger, would []core.Finding) []report.StaleSuppression {
-	type site struct {
-		mechanism core.Mechanism
-		at        core.Site
-	}
-	records := core.StaleRecords(in.Marks, ledger)
-	by := make(map[site][]core.Record, len(records))
-	var order []site
-	for i := range records {
-		at := site{records[i].Mechanism, records[i].Site}
-		if _, held := by[at]; !held {
-			order = append(order, at)
-		}
-		by[at] = append(by[at], records[i])
-	}
-	stale := make([]report.StaleSuppression, 0, len(order))
-	for _, at := range order {
-		first := &by[at][0]
+	sites := core.StaleSites(core.StaleRecords(in.Marks, ledger))
+	stale := make([]report.StaleSuppression, 0, len(sites))
+	for _, site := range sites {
+		first := &site[0]
 		ref := in.suppressionRef(first.Symbol, first.Path)
-		message := written(first.Mechanism) + " for " + spellCodes(codesAt(by[at])) + " on " + ref + " matches no current finding" +
-			core.Beside(by[at], would, ledger)
+		message := written(first.Mechanism) + " for " + spellCodes(codesAt(site)) + " on " + ref + " matches no current finding" +
+			core.Beside(site, would, ledger)
 		stale = append(stale, report.StaleSuppression{
 			Code:      vocab.StaleSuppression,
 			Mechanism: string(first.Mechanism),

@@ -1,5 +1,5 @@
 {
-  "corpus_version": "6.5.0",
+  "corpus_version": "7.0.0",
   "product": {
     "name": "deadset-go",
     "version": "0.0.0-devel",
@@ -7,8 +7,8 @@
   },
   "result": "pass",
   "totals": {
-    "fixtures": 272,
-    "pass": 270,
+    "fixtures": 278,
+    "pass": 276,
     "gap": 0,
     "fail": 0,
     "pending": 2
@@ -936,6 +936,101 @@
       "unexpected": []
     },
     {
+      "fixture": "declaration-per-platform-no-edge-names",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "confidence": "certain",
+            "configurations": [
+              "linux-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "DS1501",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ],
+            "details": {
+              "narrower_visibility": "package"
+            }
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "encode",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
+          "result": "pass",
+          "actual": {
+            "report": "DS1002",
+            "confidence": "certain",
+            "configurations": [
+              "windows-amd64"
+            ]
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
       "fixture": "declared-configuration-of-a-tested-command",
       "result": "pass",
       "expectations": [
@@ -1475,6 +1570,48 @@
       "expectations": [
         {
           "symbol": "contentType",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "edge-side-naming-a-declaration-per-platform",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GeneratedLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "GeneratedWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherLinux",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "OtherWindows",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "helper",
           "result": "pass",
           "actual": {
             "report": "none"
@@ -2423,6 +2560,70 @@
             "retained_by": [
               "encoding-reflection"
             ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-interface-assertion-to-an-interface-of-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "cell.Get",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        },
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
           }
         }
       ],
@@ -3893,6 +4094,38 @@
       "fixture": "encoding-reflection-type-assert-on-a-field",
       "result": "pass",
       "expectations": [
+        {
+          "symbol": "seq.Range",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "encoding-reflection"
+            ]
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "encoding-reflection-type-assert-to-a-type-parameter",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "counter.Reset",
+          "result": "pass",
+          "actual": {
+            "report": "DS1101",
+            "symbol_kind": "method",
+            "confidence": "certain",
+            "reachability_class": "certain",
+            "liveness_relation": "reference-counting"
+          },
+          "suppression": {
+            "suppressed": true,
+            "stale": false
+          }
+        },
         {
           "symbol": "seq.Range",
           "result": "pass",
@@ -18569,6 +18802,157 @@
           "suppression": {
             "suppressed": true,
             "stale": false
+          }
+        }
+      ],
+      "unexpected": []
+    },
+    {
+      "fixture": "weak-hold-record-is-dormant",
+      "result": "pass",
+      "expectations": [
+        {
+          "symbol": "GoneEntry",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "ignore"
+            }
+          }
+        },
+        {
+          "symbol": "Peek",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "reflective-lookup"
+            ]
+          }
+        },
+        {
+          "symbol": "PeekRow",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Ping",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "reflective-lookup"
+            ]
+          }
+        },
+        {
+          "symbol": "PingDirective",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "Pong",
+          "result": "pass",
+          "actual": {
+            "report": "none",
+            "retained_by": [
+              "reflective-lookup"
+            ]
+          }
+        },
+        {
+          "symbol": "PongEntry",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "ReadDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
+          "symbol": "Spare",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "SpareDirective",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "TwiceDirective",
+          "result": "pass",
+          "actual": {
+            "report": "none"
+          }
+        },
+        {
+          "symbol": "TwiceEntry",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "ignore"
+            }
+          }
+        },
+        {
+          "symbol": "UsedDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
+          "symbol": "WriteDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
+          }
+        },
+        {
+          "symbol": "WrongDirective",
+          "result": "pass",
+          "actual": {
+            "report": "DS9003",
+            "symbol_kind": "suppression",
+            "confidence": "certain",
+            "details": {
+              "mechanism": "inline"
+            }
           }
         }
       ],
