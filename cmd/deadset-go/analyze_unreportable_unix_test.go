@@ -176,6 +176,19 @@ func TestAnalyzeEndsAConfigurationDocumentTheReportCannotNameAsUnreportablePath(
 	}
 }
 
+// The print verbs read the program as analyze does, so a source whose path holds
+// a character in U+0000 to U+001F or U+007F ends them with unreportable-path too,
+// and neither writes a line naming it.
+func TestPrintVerbsEndASourceTheReportCannotNameAsUnreportablePath(t *testing.T) {
+	t.Parallel()
+	tree := maps.Clone(unreportableModule)
+	tree["p/a\x01.go"] = "package p\n\nimport \"reflect\"\n\ntype T struct{}\n\nfunc (T) Hidden() {}\n\nfunc E(name string) { reflect.ValueOf(T{}).MethodByName(name) }\n"
+	dir := writeModule(t, tree)
+	for _, verb := range []string{"print-roots", "print-retained"} {
+		wantUnreportable(t, verb+" over a tree holding p/a\\x01.go", invokedIn(t, dir, verb, "--target=."), `p/a\u{1}.go`)
+	}
+}
+
 // A path the report never names runs as before: a file only the ignore tag
 // excludes, which no finding reports even under a complete matrix, an ignored file
 // under a listed matrix not declared complete, which reports no never-built file,

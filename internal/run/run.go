@@ -78,7 +78,9 @@ type Loaded struct {
 // Load runs the load stage. A configuration that does not load fails the run with
 // nothing computed from the others, because a union missing a configuration
 // reports dead what only that configuration uses. A configured string is
-// unmatched only where no configuration matched it.
+// unmatched only where no configuration matched it. A source whose path holds a
+// character the report's path form refuses ends the run with unreportable-path
+// here, so no verb, a print verb included, writes a line naming it.
 func Load(ctx context.Context, req *Request) (*Loaded, error) {
 	document := req.Scope
 	if !req.ScopeNamed {
@@ -115,6 +117,13 @@ func Load(ctx context.Context, req *Request) (*Loaded, error) {
 		return nil, err
 	}
 	l.loads.settle()
+	sources, err := l.sourcePaths()
+	if err != nil {
+		return nil, err
+	}
+	if refused := failure.UnreportablePaths(sources); refused != nil {
+		return nil, refused
+	}
 	var checked []map[load.PackageID]bool
 	if derived {
 		checked = elsewhere.Of()
