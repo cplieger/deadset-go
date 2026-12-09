@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cplieger/deadset-go/v2/internal/resolve"
 )
 
 // The bounds of a chain search and of the sites one assertion derives. Past
@@ -131,21 +133,24 @@ func (c *Chains) key(iface *types.Interface) string {
 	if held, known := c.keys[iface]; known {
 		return held
 	}
-	spelled := c.readings.methodSetKey(iface)
+	spelled := methodSetKey(iface)
 	c.keys[iface] = spelled
 	return spelled
 }
 
 // methodSetKey spells an interface's method set, so two interfaces share a key
-// exactly when their method sets are identical, however each is written.
-func (r *Readings) methodSetKey(iface *types.Interface) string {
+// exactly when their method sets are identical, however each is written. A
+// signature names each package by its path, because a site in a test variant
+// states an interface in that variant's reading of the package, and the assertion
+// it reaches states it in the package's own.
+func methodSetKey(iface *types.Interface) string {
 	methods := make([]string, 0, iface.NumMethods())
 	for m := range iface.Methods() {
 		name := m.Name()
 		if !m.Exported() && m.Pkg() != nil {
 			name = m.Pkg().Path() + "." + name
 		}
-		methods = append(methods, name+" "+r.identity(m.Signature()))
+		methods = append(methods, name+" "+resolve.Spell(m.Signature(), (*types.Package).Path))
 	}
 	slices.Sort(methods)
 	return strings.Join(methods, ";")

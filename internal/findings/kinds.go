@@ -377,7 +377,7 @@ type Emitter func(in *pass) ([]draft, error)
 // Emitters is every kind this analyzer reports, mapped to its rule. A code absent
 // from it reports nothing; a test holds it to the vocabulary's Go kinds.
 var Emitters = map[vocab.Code]Emitter{
-	vocab.UnusedExported:              UnusedExported,
+	vocab.UnusedExported:              unusedExported,
 	vocab.UnusedUnexported:            unusedUnexported,
 	vocab.UnusedMember:                unusedMember,
 	vocab.TestOnlyUse:                 testOnlyUse,

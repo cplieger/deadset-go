@@ -22,9 +22,9 @@ const deprecatedPrefix = "Deprecated:"
 // a reader.
 const testOfDeadCodeMessage = " references only target symbols that are reported dead"
 
-// UnusedExported reports an exported declaration that is not a member of a type
+// unusedExported reports an exported declaration that is not a member of a type
 // and that nothing references.
-func UnusedExported(in *pass) ([]draft, error) {
+func unusedExported(in *pass) ([]draft, error) {
 	return in.unusedDeclarations(vocab.UnusedExported), nil
 }
 

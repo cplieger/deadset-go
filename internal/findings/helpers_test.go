@@ -329,7 +329,7 @@ func identifiers(configurations []load.Configuration) []string {
 // is the table a run over a fixture of this package computes with.
 func declarationEmitters() map[vocab.Code]Emitter {
 	return map[vocab.Code]Emitter{
-		vocab.UnusedExported:   UnusedExported,
+		vocab.UnusedExported:   unusedExported,
 		vocab.UnusedUnexported: unusedUnexported,
 		vocab.UnusedMember:     unusedMember,
 		vocab.TestOnlyUse:      testOnlyUse,
