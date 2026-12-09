@@ -1,0 +1,80 @@
+A value handed to production code as one interface, which production code then
+asserts to another interface and calls through. The external test file converts
+told to CredentialSource alone; Open asserts that value to Discarder and calls
+Discard, so told.Discard is retained. An internal test file makes the package a
+second reading, whose Kind is a type of its own, as forgeapi's CredKind is.
+unconverted declares Discard too but no conversion reaches it, so it stays
+reported.
+
+-- go.mod --
+module example.com/source
+
+go 1.27.0
+-- source.go --
+// Package source opens clients over a credential source.
+package source
+
+// CredentialSource answers tokens.
+type CredentialSource interface {
+	Token() string
+	Kind() Kind
+}
+
+// Kind is what a source holds.
+type Kind int
+
+// Discarder is told of a refused token.
+type Discarder interface{ Discard(token string) bool }
+
+// Client holds a source.
+type Client struct{ discard func(string) bool }
+
+// Open opens a client over src.
+func Open(src CredentialSource) *Client {
+	c := &Client{}
+	if d, ok := src.(Discarder); ok {
+		c.discard = d.Discard
+	}
+	return c
+}
+
+// Refuse tells the source of a refused token.
+func (c *Client) Refuse(token string) bool { return c.discard != nil && c.discard(token) }
+-- source_internal_test.go --
+package source
+
+import "testing"
+
+func TestOpenNil(t *testing.T) {
+	if Open(nil) == nil {
+		t.Error("Open(nil) is nil")
+	}
+}
+-- source_test.go --
+package source_test
+
+import (
+	"testing"
+
+	"example.com/source"
+)
+
+type told struct{ n int }
+
+func (*told) Token() string { return "t" }
+
+func (*told) Kind() source.Kind { return 0 }
+
+func (s *told) Discard(string) bool { s.n++; return false }
+
+type unconverted struct{}
+
+func (unconverted) Discard(string) bool { return false }
+
+func TestRefuse(t *testing.T) {
+	src := &told{}
+	source.Open(src).Refuse("t")
+	if src.n != 1 {
+		t.Error("not told")
+	}
+}

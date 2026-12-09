@@ -751,3 +751,29 @@ func TestTheLocalizerStatesNoInterfaceVariadicInWhatTheLoadedProgramLacks(t *tes
 		})
 	}
 }
+
+// A value converted to one interface and asserted elsewhere to another keeps the
+// method the asserted interface requires, though no site converts the type to it.
+// A type no conversion reaches keeps its method of that interface reported.
+func TestInterfaceSatisfactionRetainsWhatAnAssertionOfAnotherInterfaceReaches(t *testing.T) {
+	t.Parallel()
+	const archive = "interface-satisfaction-asserted-elsewhere.txtar"
+	in := inputOf(t, archive, Options{})
+	found := retainedBy(t, in, archive)
+
+	told := symbolRef(t, in, "go://example.com/source_test#told.Discard")
+	unconverted := symbolRef(t, in, "go://example.com/source_test#unconverted.Discard")
+	set := retainedSet(found)
+	if !set[told.ID] || set[unconverted.ID] {
+		t.Errorf("InterfaceSatisfactionDetector(%s) retained %v, want %s and not %s",
+			archive, refsOf(in, set), told.Ref, unconverted.Ref)
+	}
+
+	swept := sweepWith(t, in, found)
+	if _, reported := candidateOf(swept, told.ID); reported {
+		t.Errorf("Sweep(%s) reported %s, which Open calls through Discarder", archive, told.Ref)
+	}
+	if _, reported := candidateOf(swept, unconverted.ID); !reported {
+		t.Errorf("Sweep(%s) reported %v, want it to report %s", archive, reportedRefs(in, swept), unconverted.Ref)
+	}
+}
