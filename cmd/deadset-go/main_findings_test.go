@@ -281,7 +281,7 @@ func TestFindingsOfRefusesATableRegisteredUnderACodeTheVocabularyDoesNotHold(t *
 	// The pass a defect in a kind's table produces is a failure rather than a
 	// finding list, which is the exit code an emitter's own error takes as well.
 	in := &findings.Input{Config: &config.Config{}}
-	_, err := findings.Compute(in, map[vocab.Code]findings.Emitter{"DS1499": findings.UnusedExported})
+	_, err := findings.Compute(in, map[vocab.Code]findings.Emitter{"DS1499": findings.Emitters[vocab.UnusedExported]})
 	if err == nil {
 		t.Fatal("findings.Compute(a table naming a code no kind carries) = _, <nil>, want an error")
 	}
