@@ -4,7 +4,10 @@ program, a generic method and a generic type; a generic of a dependency package 
 imports no decoder; reflect.TypeFor; and a generic function of the program that
 decodes into a value of its type parameter. A generic of the program's own package,
 which imports encoding/json, decodes nothing, and further generics of the program,
-a function and a generic type's method, hand their type parameter on.
+a function and a generic type's method, hand their type parameter on. A generic of
+the dependency that asserts its type argument to the dependency's own unexported
+interface through reflect, and a type with the same method that no generic of the
+dependency receives.
 
 -- go.mod --
 module example.com/typeargs
@@ -76,6 +79,14 @@ type itemG struct{ F flexG }
 
 type itemH struct{ F flexH }
 
+type id int64
+
+func (id) Range() (lo, hi int64) { return 0, 9 }
+
+type bound int64
+
+func (bound) Range() (lo, hi int64) { return 0, 9 }
+
 func hold[T any](t T) T { return t }
 
 func outerGet[T any]() (T, error) { return get[T]() }
@@ -105,6 +116,8 @@ func main() {
 	_, _ = outerGet[itemG]()
 	_, _ = loader[itemH]{}.load()
 	_, _ = decode[local](nil)
+	_ = dep.Bind[id]()
+	_ = bound(1)
 	println(reflect.TypeFor[shadow]().NumField())
 }
 
@@ -119,7 +132,16 @@ package dep
 import (
 	"encoding/json"
 	"io"
+	"reflect"
 )
+
+type ranged interface{ Range() (lo, hi int64) }
+
+// Bind reports whether its type argument declares a range.
+func Bind[T any]() bool {
+	_, ok := reflect.TypeAssert[ranged](reflect.Zero(reflect.TypeFor[T]()))
+	return ok
+}
 
 // Fetch decodes one value.
 func Fetch[T any](r io.Reader) (T, error) {
