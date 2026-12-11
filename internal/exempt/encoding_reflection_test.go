@@ -883,8 +883,10 @@ func TestEncodingReflectionImplementsTheContractsMechanismText(t *testing.T) {
 
 // A type passed as a type argument to a generic of a package outside the program
 // whose own imports name a decoder keeps its decoding methods, through the program's
-// own generics, a generic method and a generic type; a generic of a package naming
-// no decoder keeps nothing. A generic function of a destination package keeps what
+// own generics, a generic method and a generic type, and the methods by which it
+// satisfies an interface of that package's import closure, which the generic can
+// read through reflect; a generic of a package naming no decoder keeps nothing, nor
+// does a type with the same method that no such generic receives. A generic function of a destination package keeps what
 // that destination reads of its type argument, and a value of a type parameter's
 // type reaching a destination is a value of each type argument the program gives it.
 func TestEncodingReflectionReadsTheTypeArgumentsADestinationReaches(t *testing.T) {
@@ -905,6 +907,8 @@ func TestEncodingReflectionReadsTheTypeArgumentsADestinationReaches(t *testing.T
 		{typeName: "flexG", want: qualify("example.com/typeargs", "flexG", "UnmarshalJSON")},
 		{typeName: "flexH", want: qualify("example.com/typeargs", "flexH", "UnmarshalJSON")},
 		{typeName: "shadow", want: qualify("example.com/typeargs", "shadow", "Tagged")},
+		{typeName: "id", want: qualify("example.com/typeargs", "id", "Range")},
+		{typeName: "bound", want: nil},
 	} {
 		t.Run(test.typeName, func(t *testing.T) {
 			if got := membersOf(refs, test.typeName); !slices.Equal(got, test.want) {
