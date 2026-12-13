@@ -1,0 +1,65 @@
+A generic function hands its type-parameter value to reflect.ValueOf and asserts
+the value's first field to an interface. The callers pass it a value directly,
+through an instantiation taken as a value, out of a map of any, and from the any
+parameter of an inline function literal, so the first field of each is asserted
+at run time, the last two through arguments a store walk does not follow.
+
+-- go.mod --
+module example.com/flow
+
+go 1.27.0
+-- flow.go --
+package main
+
+import "reflect"
+
+// Namer is what show asserts on the operand's first field.
+type Namer interface{ Name() string }
+
+type inDirect struct{}
+
+func (inDirect) Name() string { return "d" }
+
+type inValued struct{}
+
+func (inValued) Name() string { return "v" }
+
+type inIndexed struct{}
+
+func (inIndexed) Name() string { return "i" }
+
+type inClosured struct{}
+
+func (inClosured) Name() string { return "c" }
+
+type inIdle struct{}
+
+func (inIdle) Name() string { return "idle" }
+
+type Direct struct{ In inDirect }
+type Valued struct{ In inValued }
+type Indexed struct{ In inIndexed }
+type Closured struct{ In inClosured }
+type Idle struct{ In inIdle }
+
+func show[T any](v T) string {
+	if n, ok := reflect.ValueOf(v).Field(0).Interface().(Namer); ok {
+		return n.Name()
+	}
+	return ""
+}
+
+func each(xs []any, f func(any) string) string {
+	out := ""
+	for _, x := range xs {
+		out += f(x)
+	}
+	return out
+}
+
+func main() {
+	f := show[Valued]
+	m := map[string]any{"a": Indexed{}}
+	_ = Idle{}
+	println(show(Direct{}) + f(Valued{}) + show(m["a"]) + each([]any{Closured{}}, func(x any) string { return show(x) }))
+}
