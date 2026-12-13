@@ -755,7 +755,8 @@ func isAppend(info *types.Info, call *ast.CallExpr) bool {
 // ([storeWalk.carrier]), the interface-typed parameter of the enclosing function or the
 // interface-typed variable it names, or the one result of the call it is. A value of a
 // type parameter's type is stored as that type, which stands for its type arguments
-// ([storedTypes.reaching]).
+// ([storedTypes.reaching]), and, where it names a parameter, for every argument the
+// program passes for that parameter.
 func (w *storeWalk) valueOf(expr ast.Expr) storedValue {
 	expr = w.unconverted(expr)
 	t := w.info.TypeOf(expr)
@@ -764,6 +765,9 @@ func (w *storeWalk) valueOf(expr ast.Expr) storedValue {
 	}
 	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam || !types.IsInterface(t) {
 		if node, carries := w.carrier(expr); carries {
+			return storedValue{concrete: t, from: &node}
+		}
+		if node, named := w.parameter(parameterNamed(w.info, expr)); isParam && named {
 			return storedValue{concrete: t, from: &node}
 		}
 		return storedValue{concrete: t}

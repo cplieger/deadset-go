@@ -1016,6 +1016,32 @@ func TestEncodingReflectionFollowsAValueIntoAnInterfaceTypedField(t *testing.T) 
 	}
 }
 
+// A value a method takes as any and forwards to a generic function of the program,
+// whose type parameter is then any, reaches the interface-typed field the generic
+// stores the parameter in, as the generic's own type argument does. One forwarded the
+// same way into a struct nothing encodes reaches no encoder.
+func TestEncodingReflectionFollowsAValueForwardedThroughATypeParameter(t *testing.T) {
+	t.Parallel()
+	refs := retainedRefs(t, analysisOf(t, "encoding-reflection-type-parameter-forward.txtar", Options{}), vocab.EncodingReflection)
+
+	for _, test := range []struct {
+		how      string
+		typeName string
+		want     []string
+	}{
+		{how: "an any parameter forwarded to a type parameter", typeName: "Forwarded", want: anyFlowRefs("Forwarded", "A")},
+		{how: "the type argument itself", typeName: "Direct", want: anyFlowRefs("Direct", "B")},
+		{how: "a struct nothing encodes", typeName: "Unsent"},
+	} {
+		t.Run(strings.ReplaceAll(test.how, " ", "_"), func(t *testing.T) {
+			if got := membersOf(refs, test.typeName); !slices.Equal(got, test.want) {
+				t.Errorf("EncodingReflectionDetector(encoding-reflection-type-parameter-forward.txtar) retained, for %s stored through %s,\ngot  %v\nwant %v",
+					test.typeName, test.how, got, test.want)
+			}
+		})
+	}
+}
+
 // A function outside the program whose name says it fills its argument, and whose own
 // body hands it to no reader of fields, retains no field of the value: the fields it
 // fills are the class's filled fields, reported at possible. One that also prints its
