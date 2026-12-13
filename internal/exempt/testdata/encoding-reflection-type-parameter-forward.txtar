@@ -1,0 +1,56 @@
+A value a method takes as any and forwards to a generic function, whose type
+parameter is then any, reaches what the generic stores the parameter in: the
+interface-typed field of a struct the program encodes. A value forwarded the same
+way into a struct nothing encodes reaches no encoder.
+
+-- go.mod --
+module example.com/flow
+
+go 1.27.0
+-- flow.go --
+package flow
+
+import (
+	"encoding/json"
+	"io"
+)
+
+// Event is what Send encodes, its payload in an interface-typed field.
+type Event struct {
+	Kind    string
+	Payload any
+}
+
+// Kept is like Event, and nothing encodes it.
+type Kept struct {
+	To any
+}
+
+// Forwarded reaches Event.Payload through scope.event's any parameter.
+type Forwarded struct{ A string }
+
+// Direct is newEvent's own type argument.
+type Direct struct{ B string }
+
+// Unsent reaches Kept.To through scope.kept's any parameter.
+type Unsent struct{ C string }
+
+func newEvent[T any](kind string, payload T) Event { return Event{Kind: kind, Payload: payload} }
+
+func keep[T any](payload T) Kept { return Kept{To: payload} }
+
+type scope struct{ chat string }
+
+func (sc scope) event(kind string, payload any) Event { return newEvent(kind, payload) }
+
+func (sc scope) kept(payload any) Kept { return keep(payload) }
+
+// Send encodes a forwarded payload and a direct one.
+func Send(w io.Writer, s string) error {
+	sc := scope{chat: s}
+	_ = sc.kept(Unsent{C: s})
+	if err := json.NewEncoder(w).Encode(sc.event("f", Forwarded{A: s})); err != nil {
+		return err
+	}
+	return json.NewEncoder(w).Encode(newEvent("d", Direct{B: s}))
+}
