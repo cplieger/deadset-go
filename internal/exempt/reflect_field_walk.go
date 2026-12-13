@@ -337,8 +337,10 @@ func (f *encodingFlow) keepEveryMethod(reached []*types.Named, site *evidence, d
 // closed over every field, element, map key and value, and at an interface-typed
 // field or operand every type the program stores there ([storedTypes]); a type
 // parameter stands for each type argument it is instantiated with. Where the
-// stores do not cover a position, every defined type of the program is reachable.
-// An exact origin reaches its own type, and nothing where that is an interface.
+// stores do not cover a position, every defined type of the program is reachable,
+// and so it is from an operand of a type parameter's type, because the stores do
+// not record every argument a caller passes for it. An exact origin reaches its own
+// type, and nothing where that is an interface.
 func (f *encodingFlow) reflectReach(origins []reflectOrigin) []*types.Named {
 	r := &reachWalk{f: f, seen: make(map[string]bool)}
 	for _, o := range origins {
@@ -350,6 +352,10 @@ func (f *encodingFlow) reflectReach(origins []reflectOrigin) []*types.Named {
 		}
 		if !types.IsInterface(o.t) {
 			r.queue = append(r.queue, reachItem{t: o.t})
+			continue
+		}
+		if _, isParam := types.Unalias(o.t).(*types.TypeParam); isParam {
+			r.everyType()
 			continue
 		}
 		held := f.graph.stored.value(o.info, o.fn, o.expr)

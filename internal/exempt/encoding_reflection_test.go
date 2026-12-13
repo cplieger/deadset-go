@@ -1042,6 +1042,33 @@ func TestEncodingReflectionFollowsAValueForwardedThroughATypeParameter(t *testin
 	}
 }
 
+// A value of type-parameter type a generic hands to reflection, whose first field it
+// then asserts to an interface, reaches every type the program defines: the
+// arguments its callers pass for the parameter include ones no store records, such
+// as an index of a map of any or the parameter of an inline function literal.
+func TestEncodingReflectionReachesEveryTypeFromATypeParameterValueReflectionHolds(t *testing.T) {
+	t.Parallel()
+	refs := retainedRefs(t, analysisOf(t, "encoding-reflection-type-parameter-reflect.txtar", Options{}), vocab.EncodingReflection)
+
+	for _, test := range []struct {
+		how      string
+		typeName string
+	}{
+		{how: "a direct call", typeName: "inDirect"},
+		{how: "an instantiation taken as a value", typeName: "inValued"},
+		{how: "an index of a map of any", typeName: "inIndexed"},
+		{how: "the any parameter of an inline function literal", typeName: "inClosured"},
+	} {
+		t.Run(strings.ReplaceAll(test.how, " ", "_"), func(t *testing.T) {
+			want := anyFlowRefs(test.typeName, "Name")
+			if got := membersOf(refs, test.typeName); !slices.Equal(got, want) {
+				t.Errorf("EncodingReflectionDetector(encoding-reflection-type-parameter-reflect.txtar) retained, for %s held by the first field of a value passed through %s,\ngot  %v\nwant %v",
+					test.typeName, test.how, got, want)
+			}
+		})
+	}
+}
+
 // A function outside the program whose name says it fills its argument, and whose own
 // body hands it to no reader of fields, retains no field of the value: the fields it
 // fills are the class's filled fields, reported at possible. One that also prints its
