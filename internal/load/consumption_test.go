@@ -121,14 +121,17 @@ var consumptionAnswers = map[string]answer{
 	"renamed": {consumption: consumption{renamed: []string{"example.com/app"}}},
 	"unknown": {unknown: true},
 	"dropped": {unknown: true, dropped: true},
+
+	"dropped renamed": {consumption: consumption{renamed: []string{"example.com/app"}}, dropped: true},
 }
 
 // A module whose graph the go command cannot list may consume the target, and one
 // building a unit under another path counts no reference to it, whatever role the
 // module plays, so each is left out ([program.9]); a module below the target or a
 // reader building a unit under its own path loads, and a module root a link
-// reaches doing so, which nothing loads, is left out. A module the run drops is
-// left out by its dropped note alone.
+// reaches doing so, which nothing loads, is left out. A module the run drops with
+// an unknown answer is left out by its dropped note alone, and one building a unit
+// under another path is left out all the same.
 func TestTheConsumptionRuleFailsSafeForEveryRole(t *testing.T) {
 	t.Parallel()
 	roles := map[moduleRole]string{roleUnit: "unit", roleNested: "nested", roleReader: "reader", roleConsumer: "consumer", roleProbe: "probe"}
@@ -145,6 +148,9 @@ func TestTheConsumptionRuleFailsSafeForEveryRole(t *testing.T) {
 		"probe renamed": {left: []LeftOutReason{LeftOutRenamed}}, "probe unknown": {left: []LeftOutReason{LeftOutUnanswered}},
 		"unit dropped": {load: true}, "nested dropped": {load: true}, "reader dropped": {load: true},
 		"consumer dropped": {load: true}, "probe dropped": {},
+		"unit dropped renamed": {load: true, left: []LeftOutReason{LeftOutRenamed}}, "nested dropped renamed": {left: []LeftOutReason{LeftOutRenamed}},
+		"reader dropped renamed": {left: []LeftOutReason{LeftOutRenamed}}, "consumer dropped renamed": {load: true, left: []LeftOutReason{LeftOutRenamed}},
+		"probe dropped renamed": {left: []LeftOutReason{LeftOutRenamed}},
 	}
 	for role, roleName := range roles {
 		for name, got := range consumptionAnswers {

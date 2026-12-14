@@ -406,3 +406,34 @@ func TestAnUnanalysedModuleImportsWhatGoLetsItImport(t *testing.T) {
 		}
 	}
 }
+
+// Code the analysis does not see beside a package a load lists is that package,
+// which may import what Go's import rules let it: an importable package, and one
+// below an internal element whose parent it is at or below, never one whose
+// parent lies below it. Code beside no listed package is of any path. Neither
+// imports its own package.
+func TestObscuredCodeImportsWhatGoLetsItsPackageImport(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		from         load.Importer
+		dir, pkgPath string
+		want         bool
+	}{
+		{load.Importer{Path: "example.com/r/q", Package: true}, "/r/q", "example.com/r/p", true},
+		{load.Importer{Path: "example.com/r/q", Package: true}, "/r/q", "example.com/r/internal/x", true},
+		{load.Importer{Path: "example.com/r/q", Package: true}, "/r/q", "example.com/r/a/internal/y", false},
+		{load.Importer{Path: "example.com/r", Package: true}, "/r", "example.com/r/a/internal/y", false},
+		{load.Importer{Path: "example.com/r/a/b", Package: true}, "/r/a/b", "example.com/r/a/internal/y", true},
+		{load.Importer{Path: "example.com/other/q", Package: true}, "/other/q", "example.com/r/internal/x", false},
+		{load.Importer{}, "/r/q", "example.com/r/a/internal/y", true},
+		{load.Importer{Path: "example.com/r/p", Package: true}, "/r/p", "example.com/r/p", false},
+	} {
+		in := &Input{Root: "/r", Per: configs{{Result: &load.Result{
+			Units: []load.Unit{{Dir: "/r"}}, Obscured: []load.Obscured{{Dir: test.dir, From: test.from}},
+		}}}}
+		symbol := &inventory.Symbol{File: "p/a.go", PkgPath: test.pkgPath}
+		if got := mustPass(t, in).unanalysedImports(symbol); got != test.want {
+			t.Errorf("unanalysedImports(%s) with code of %+v obscured at %s = %t, want %t", test.pkgPath, test.from, test.dir, got, test.want)
+		}
+	}
+}

@@ -14,17 +14,26 @@ func Published(pkgPath string, main bool) bool {
 	return !main && !strings.HasSuffix(pkgPath, "_test") && !slices.Contains(strings.Split(pkgPath, "/"), "internal")
 }
 
-// ImportableFrom reports whether a package of the module at module may import the
-// package at pkgPath by Go's import rules: one [Published] reports, or one below an
-// internal element that the module's tree may hold a package of the tree rooted at
-// the parent of, where the parent of the last such element and the module path
-// are one path or one lies below the other. An empty module is code of any path,
-// which may import every package but a main or an external test package.
-func ImportableFrom(pkgPath, module string, main bool) bool {
+// Importer is code the run does not analyze that may import a package of the
+// target: a package of the module at Path, or with Package the package at Path
+// itself. An empty Path is code of any path.
+type Importer struct {
+	Path    string
+	Package bool
+}
+
+// ImportableFrom reports whether code of from may import the package at pkgPath
+// by Go's import rules: one [Published] reports, or one below an internal element
+// whose tree rooted at the parent of the last such element holds the importer.
+// That is the package path at or below that parent, or a module path that is the
+// parent or lies above or below it, since the module's tree may hold such a
+// package. Code of any path may import every package but a main or an external
+// test package.
+func ImportableFrom(pkgPath string, from Importer, main bool) bool {
 	switch {
 	case main || strings.HasSuffix(pkgPath, "_test"):
 		return false
-	case module == "" || Published(pkgPath, main):
+	case from.Path == "" || Published(pkgPath, main):
 		return true
 	}
 	elements, last := strings.Split(pkgPath, "/"), 0
@@ -34,7 +43,7 @@ func ImportableFrom(pkgPath, module string, main bool) bool {
 		}
 	}
 	parent := strings.Join(elements[:last], "/")
-	_, below := scope.UnderName(parent, module)
-	_, above := scope.UnderName(module, parent)
-	return parent == "" || below || above
+	_, below := scope.UnderName(parent, from.Path)
+	_, above := scope.UnderName(from.Path, parent)
+	return parent == "" || below || above && !from.Package
 }

@@ -37,17 +37,19 @@ type pass struct {
 	// by [pass.packageKey], unanalysed every unit by its target-relative
 	// directory with the module path of each unanalysed module that may import its
 	// packages ([load.Unit.Unanalysed]), exposed every type the published API
-	// reaches, and exposedTo by each such module path every type the exports it may
-	// import reach ([facts.Index.ReachedFrom]): the facts the reachability class
-	// reads.
+	// reaches, and exposedTo by each such module and each importer of
+	// obscuredFrom every type the exports it may import reach
+	// ([facts.Index.ReachedFrom]): the facts the reachability class reads.
 	unlinked   map[string]bool
 	unanalysed map[string][]string
 	exposed    map[inventory.SymbolID]bool
-	exposedTo  map[string]map[inventory.SymbolID]bool
+	exposedTo  map[load.Importer]map[inventory.SymbolID]bool
 
 	// obscured is every target-relative package directory holding code the
-	// analysis does not see ([load.Result.Obscured]).
-	obscured map[string]bool
+	// analysis does not see, and obscuredFrom every directory of
+	// [load.Result.Obscured] with the importer its code is.
+	obscured     map[string]bool
+	obscuredFrom []obscuredAt
 
 	// leftOutReached is every package of the target, by [pass.packageKey], that a
 	// package no stage reads imports directly or through other packages, and
@@ -93,10 +95,15 @@ type pass struct {
 	// withdrawnMarks marks the pass over the sweep with every mark withdrawn
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
+}
 
-	// obscuredOutside reports a directory of [load.Result.Obscured] outside the
-	// target.
-	obscuredOutside bool
+// obscuredAt is one directory holding code the analysis does not see: its
+// target-relative path, or outside where it lies outside the target, and the
+// importer its code is ([load.Obscured]).
+type obscuredAt struct {
+	dir     string
+	from    load.Importer
+	outside bool
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read
@@ -116,7 +123,7 @@ func classesOf(in *Input) (*pass, error) {
 		unlinked:   make(map[string]bool),
 		unanalysed: make(map[string][]string),
 		exposed:    make(map[inventory.SymbolID]bool),
-		exposedTo:  make(map[string]map[inventory.SymbolID]bool),
+		exposedTo:  make(map[load.Importer]map[inventory.SymbolID]bool),
 		obscured:   make(map[string]bool),
 
 		leftOutReached:  make(map[string]bool),
@@ -308,8 +315,8 @@ type packageFacts struct {
 // path, its main packages, which nothing outside the module can import, which of
 // its packages no build links, its units with the unanalysed modules that may
 // import each, the directories holding code it does not see, the types its
-// published API reaches ([facts.Published]) and those each unanalysed module may
-// reach ([facts.Index.ReachedFrom]).
+// published API reaches ([facts.Published]) and those each unanalysed module and
+// the code of each directory it does not see may reach ([facts.Index.ReachedFrom]).
 func (in *pass) readPackages(one *Configured, held *packageFacts) {
 	if one.Result != nil {
 		in.readPackageDirs(one.Result, held)
@@ -323,18 +330,25 @@ func (in *pass) readPackages(one *Configured, held *packageFacts) {
 	if one.Result == nil {
 		return
 	}
-	read := make(map[string]bool)
+	var importers []load.Importer
 	for _, unit := range one.Result.Units {
 		for _, module := range unit.Unanalysed {
-			if read[module] {
-				continue
-			}
-			read[module] = true
-			if in.exposedTo[module] == nil {
-				in.exposedTo[module] = make(map[inventory.SymbolID]bool)
-			}
-			readExposed(one, one.Facts.ReachedFrom(module), in.exposedTo[module])
+			importers = append(importers, load.Importer{Path: module})
 		}
+	}
+	for _, obscured := range one.Result.Obscured {
+		importers = append(importers, obscured.From)
+	}
+	read := make(map[load.Importer]bool)
+	for _, from := range importers {
+		if read[from] {
+			continue
+		}
+		read[from] = true
+		if in.exposedTo[from] == nil {
+			in.exposedTo[from] = make(map[inventory.SymbolID]bool)
+		}
+		readExposed(one, one.Facts.ReachedFrom(from), in.exposedTo[from])
 	}
 }
 
@@ -361,11 +375,14 @@ func (in *pass) readUnits(r *load.Result) {
 			in.unanalysed[dir] = slices.Compact(merged)
 		}
 	}
-	for _, dir := range r.Obscured {
-		if rel, inside := root.Place(dir); inside {
+	for _, obscured := range r.Obscured {
+		rel, inside := root.Place(obscured.Dir)
+		if inside {
 			in.obscured[rel] = true
-		} else {
-			in.obscuredOutside = true
+		}
+		at := obscuredAt{dir: rel, outside: !inside, from: obscured.From}
+		if !slices.Contains(in.obscuredFrom, at) {
+			in.obscuredFrom = append(in.obscuredFrom, at)
 		}
 	}
 }
