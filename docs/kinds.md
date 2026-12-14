@@ -73,7 +73,7 @@ A type parameter of a function or a method that no part of the declaration's sig
 
 ### DS1101 unreachable-export
 
-An unused exported declaration of a package nothing outside can import, which is a `main` package, an external test package, or a package under an `internal` tree no importer outside its parent reaches. The claim is about the package graph rather than about the consumer set, so this kind needs no consumer information and reaches `certain` without any. Its subject may be declared in a test file, which is what puts an exported declaration of an external test package, and an exported test-file declaration nothing reaches, in this population and in no other.
+An unused exported declaration of a package nothing outside can import, which is a `main` package, an external test package, or a package under an `internal` tree no importer outside its parent reaches and no module the run drops may import. The claim is about the package graph rather than about the consumer set, so this kind needs no consumer information and reaches `certain` without any. Its subject may be declared in a test file, which is what puts an exported declaration of an external test package, and an exported test-file declaration nothing reaches, in this population and in no other.
 
 ### DS1102 test-only-use
 
