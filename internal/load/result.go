@@ -61,7 +61,7 @@ type Result struct {
 	// a unit, and Obscured the directory of each, and of each Go file there the run
 	// cannot open, whose packages hold code the analysis does not see ([program.6]).
 	Hidden   []string
-	Obscured []string
+	Obscured []Obscured
 
 	// Unlisted holds the directory of each command a loaded module holds that the
 	// configuration's toolchain refuses to link without cgo, which the load does not
@@ -96,6 +96,14 @@ type Result struct {
 	Configuration Configuration
 }
 
+// Obscured is one directory holding code the analysis does not see
+// ([Result.Obscured]), and the importer that code is: the package a load lists
+// there, and code of any path where it lists none.
+type Obscured struct {
+	Dir  string
+	From Importer
+}
+
 // Unit is one unit of the target a load read: a module, from its own directory
 // with its own module file and build list, or the target itself where discovery
 // finds no module to read.
@@ -115,7 +123,8 @@ type Unit struct {
 	// file or module graph the run could not read, which may resolve every unit, and
 	// in every unit an entry of the tree the run cannot read ([Topology.Unread]) that
 	// is no source file of a package directory. Code of such a directory the run
-	// does not see is [Result.Obscured], which may import any package but its own.
+	// does not see is [Result.Obscured], which may import any package but its own
+	// that Go's import rules let its importer import ([Obscured]).
 	Unanalysed []string
 }
 

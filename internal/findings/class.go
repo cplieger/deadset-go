@@ -148,8 +148,8 @@ func (in *pass) unanalysedReaches(symbol *inventory.Symbol) bool {
 	if !symbol.Exported || symbol.InTestFile {
 		return false
 	}
-	return slices.ContainsFunc(in.unanalysedImporters(symbol), func(module string) bool {
-		return !in.hiddenFrom(symbol, in.exposedTo[module])
+	return slices.ContainsFunc(in.unanalysedImporters(symbol), func(from load.Importer) bool {
+		return !in.hiddenFrom(symbol, in.exposedTo[from])
 	})
 }
 
@@ -159,13 +159,12 @@ func (in *pass) unanalysedImports(symbol *inventory.Symbol) bool {
 	return len(in.unanalysedImporters(symbol)) > 0
 }
 
-// unanalysedImporters is the module path of every module the run did not analyze
-// that may import the package declaring one symbol: each the innermost unit
-// holding it reads from [load.Unit.Unanalysed], and code of any path where code
-// the analysis does not see lies in another package directory
-// ([pass.obscuredElsewhere]), that Go's import rules let import it
-// ([load.ImportableFrom]), internal packages included.
-func (in *pass) unanalysedImporters(symbol *inventory.Symbol) []string {
+// unanalysedImporters is every importer the run did not analyze that may import
+// the package declaring one symbol: each module the innermost unit holding it
+// reads from [load.Unit.Unanalysed], and the code the analysis does not see in
+// each other package directory ([pass.obscuredElsewhere]), that Go's import rules
+// let import it ([load.ImportableFrom]), internal packages included.
+func (in *pass) unanalysedImporters(symbol *inventory.Symbol) []load.Importer {
 	depth, modules := -1, []string(nil)
 	for unit, importers := range in.unanalysed {
 		length := len(unit)
@@ -178,32 +177,31 @@ func (in *pass) unanalysedImporters(symbol *inventory.Symbol) []string {
 			depth, modules = length, importers
 		}
 	}
-	if in.obscuredElsewhere(path.Dir(symbol.File)) {
-		modules = append(slices.Clone(modules), "")
+	candidates := in.obscuredElsewhere(path.Dir(symbol.File))
+	for _, module := range modules {
+		candidates = append(candidates, load.Importer{Path: module})
 	}
 	main := in.mains[in.packageOf(symbol)]
-	var importers []string
-	for _, module := range modules {
-		if load.ImportableFrom(symbol.PkgPath, module, main) {
-			importers = append(importers, module)
+	var importers []load.Importer
+	for _, from := range candidates {
+		if load.ImportableFrom(symbol.PkgPath, from, main) && !slices.Contains(importers, from) {
+			importers = append(importers, from)
 		}
 	}
 	return importers
 }
 
-// obscuredElsewhere reports whether code the analysis does not see lies in a
-// package directory other than the target-relative dir: it may import that
+// obscuredElsewhere is the importer of the code the analysis does not see in
+// each package directory other than the target-relative dir: it may import that
 // directory's package, which code of the package itself cannot.
-func (in *pass) obscuredElsewhere(dir string) bool {
-	if in.obscuredOutside {
-		return true
-	}
-	for obscured := range in.obscured {
-		if !scope.SameName(obscured, dir) {
-			return true
+func (in *pass) obscuredElsewhere(dir string) []load.Importer {
+	var importers []load.Importer
+	for _, obscured := range in.obscuredFrom {
+		if obscured.outside || !scope.SameName(obscured.dir, dir) {
+			importers = append(importers, obscured.from)
 		}
 	}
-	return false
+	return importers
 }
 
 // publishedAPI reports whether one declaration is published API of a library: an

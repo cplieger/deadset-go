@@ -254,9 +254,11 @@ func asNonRootUser(t *testing.T) {
 
 // TestAnalyzeMeetsAFileTheToolchainWouldBlockOn pins, within two minutes a row,
 // what a special file or a link the go command would read does to a run: one in a
-// package directory is hidden and noted, at its path through a link too; a module
-// file, workspace file or vendor list a named module reads ends the run naming it,
-// and drops a searched module; a go env file is read by no toolchain; and on a tree
+// package directory is hidden and noted, at its path through a link too, and may
+// import every other package and select what its exports return; a module file,
+// workspace file or vendor list a named module reads ends the run naming it,
+// and drops a searched module, which still holds what it may import; a go env
+// file is read by no toolchain; and on a tree
 // with no special file the go command reads, links to an ancestor, out of every
 // tree, into /proc, multiplying paths or into a directory a dot starts end as on
 // dev.50, byte for byte where a row says so. Each path is relative where it resolves.
@@ -383,6 +385,31 @@ func TestAnalyzeMeetsAFileTheToolchainWouldBlockOn(t *testing.T) {
 	outside := maps.Clone(linked)
 	outside["m/main.go"] = "package main\n\nimport _ \"example.com/m/shared/q\"\n\nfunc main() {}\n\nfunc unused() {}\n"
 	outside["ext/q/q.go"] = "package q\n"
+	// main calls q.New, which returns an unexported type whose field nothing
+	// selects, and r.R, beside which a row hides a file that may select it.
+	exposed := map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.27.1\n",
+		"main.go": "package main\n\nimport (\n\t\"example.com/m/p/q\"\n\t\"example.com/m/p/r\"\n)\n\n" +
+			"func main() { _ = q.New(); r.R() }\n\nfunc unused() {}\n",
+		"p/q/q.go":         "package q\n\ntype t struct{ F int }\n\n// New is what main calls.\nfunc New() t { return t{} }\n",
+		"p/r/r.go":         "package r\n\n// R is what main calls.\nfunc R() {}\n",
+		repositoryDocument: `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible"}}`,
+	}
+	exposedInternal := maps.Clone(exposed)
+	delete(exposedInternal, "p/q/q.go")
+	exposedInternal["main.go"] = strings.ReplaceAll(exposed["main.go"], "example.com/m/p/q", "example.com/m/internal/q")
+	exposedInternal["internal/q/q.go"] = exposed["p/q/q.go"] + "\n// Spare is what nothing calls.\nfunc Spare() {}\n"
+	// A module below internal that builds the target as example.org/fork through a
+	// replace and calls x.Used, which nothing in the target calls.
+	renamedNested := map[string]string{
+		"go.mod":          "module example.com/m\n\ngo 1.27.1\n",
+		"main.go":         "package main\n\nimport \"example.com/m/internal/x\"\n\nfunc main() { x.Live() }\n\nfunc unused() {}\n",
+		"internal/x/x.go": "package x\n\n// Live is what main calls.\nfunc Live() {}\n\n// Used is what the nested module calls.\nfunc Used() {}\n",
+		"internal/gen/go.mod": "module example.org/fork/internal/gen\n\ngo 1.27.1\n\n" +
+			"require example.org/fork v0.0.0\n\nreplace example.org/fork => ../..\n",
+		"internal/gen/main.go": "package main\n\nimport \"example.org/fork/internal/x\"\n\nfunc main() { x.Used() }\n",
+		repositoryDocument:     `{"target": {"kind": "application"}, "analysis": {"min_confidence": "possible"}}`,
+	}
 	// A link into /proc leaves the device, so the packages below it are noted as not
 	// loaded; where the system has no /proc, as on macOS, the link names nothing and
 	// changes nothing.
@@ -557,6 +584,26 @@ func TestAnalyzeMeetsAFileTheToolchainWouldBlockOn(t *testing.T) {
 			name: "an_unrequired_replaced_module_whose_module_file_is_a_pipe", entry: "z/go.mod", tree: unrequired, target: "a",
 			make: inNewDir(sandbox.Fifo), code: "findings",
 			findings: map[string]vocab.Class{"unused": vocab.Certain, "example.com/z": vocab.Certain},
+		},
+		{
+			name: "a_pipe_in_a_package_beside_one_returning_an_unexported_type", entry: "p/r/x.go", tree: exposed,
+			make: sandbox.Fifo, code: "findings", hidden: []string{"p/r/x.go p/r/x.go"},
+			// The hidden file may import p/q and select the field of what New returns.
+			findings: map[string]vocab.Class{"unused": vocab.Certain, "t.F": vocab.Possible},
+		},
+		{
+			name: "a_pipe_in_a_package_beside_an_internal_one_returning_an_unexported_type", entry: "p/r/x.go", tree: exposedInternal,
+			make: sandbox.Fifo, code: "findings", hidden: []string{"p/r/x.go p/r/x.go"},
+			findings: map[string]vocab.Class{"unused": vocab.Certain, "Spare": vocab.Possible, "t.F": vocab.Possible},
+		},
+		{
+			name: "a_nested_module_building_the_target_under_another_path_whose_vendor_list_is_a_pipe", entry: "internal/gen/vendor/modules.txt",
+			tree: renamedNested, make: inNewDir(sandbox.Fifo), code: "findings",
+			// No run loads a module building the target under another path, refused
+			// or not, and under example.org/fork it may import internal/x.
+			hidden: []string{"internal/gen the module at internal/gen builds the target under another module path, " +
+				"which names none of its declarations, so it may use any export of the target, and every export"},
+			findings: map[string]vocab.Class{"unused": vocab.Certain, "Used": vocab.Possible},
 		},
 	}
 	for _, tc := range tests {

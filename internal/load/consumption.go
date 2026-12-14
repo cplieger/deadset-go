@@ -161,14 +161,17 @@ type verdict struct {
 // loads where a reader's would and is [LeftOutUnanswered]. A unit built under
 // another path is [LeftOutRenamed]. A nested module or a reader building a unit
 // under its own path loads, and a probe doing so is [LeftOutConsumer]. A unit and
-// a declared consumer always load. A module the run drops is left out by its
-// dropped note, which counts the answer ([Result.markUnanalysedConsumers]).
+// a declared consumer always load. A module the run drops with an unknown answer
+// is left out by its dropped note ([Dropped.Unreadable]); one building a unit
+// under another path is [LeftOutRenamed] all the same, since no load of it names
+// the target's declarations and the rule may load it nowhere.
 func consumptionRule(role moduleRole, a answer) verdict {
 	var v verdict
 	switch {
-	case a.dropped:
 	case a.unknown:
-		v.left = append(v.left, LeftOutUnanswered)
+		if !a.dropped {
+			v.left = append(v.left, LeftOutUnanswered)
+		}
 	case len(a.renamed) > 0:
 		v.left = append(v.left, LeftOutRenamed)
 	}

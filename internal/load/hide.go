@@ -414,31 +414,40 @@ func (top *Topology) writeOverlay() (path string, remove func(), err error) {
 // obscured is every hidden entry with a source file's name in a directory that
 // holds a package r lists or in a package directory of one of r's units, whose
 // code the analysis does not see, and the directory of each such entry and of
-// each unopenable Go file there ([program.6]), and whether an entry the walk
-// could not read lies anywhere else, where it may hold a module of any path.
-func (top *Topology) obscured(r *Result) (hidden, dirs []string, unplaced bool) {
-	listed := make(map[string]bool)
+// each unopenable Go file there with the importer its code is ([program.6]), and
+// whether an entry the walk could not read lies anywhere else, where it may hold
+// a module of any path.
+func (top *Topology) obscured(r *Result) (hidden []string, dirs []Obscured, unplaced bool) {
+	listed := make(map[string]string)
 	for _, held := range [][]*packages.Package{r.Packages, packagesOf(r.Nested), packagesOf(r.Consumers)} {
-		packages.Visit(held, nil, func(p *packages.Package) { listed[p.Dir] = true })
+		packages.Visit(held, nil, func(p *packages.Package) {
+			listed[p.Dir] = strings.TrimSuffix(p.PkgPath, "_test")
+		})
+	}
+	at := func(path string) Obscured {
+		dir := filepath.Dir(path)
+		pkgPath, inPackage := listed[dir]
+		return Obscured{Dir: dir, From: Importer{Path: pkgPath, Package: inPackage}}
 	}
 	in := func(path string, viaLink bool) bool {
-		return listed[filepath.Dir(path)] || !viaLink && r.inUnitTree(filepath.Dir(path))
+		_, inPackage := listed[filepath.Dir(path)]
+		return inPackage || !viaLink && r.inUnitTree(filepath.Dir(path))
 	}
 	for _, h := range top.hidden {
 		if buildconstraint.IsSourceFile(filepath.Base(h.path)) && in(h.path, h.viaLink) {
 			hidden = append(hidden, h.path)
-			dirs = append(dirs, filepath.Dir(h.path))
+			dirs = append(dirs, at(h.path))
 		}
 	}
 	for _, path := range top.Unread {
 		if buildconstraint.IsSourceFile(filepath.Base(path)) && in(path, false) {
-			dirs = append(dirs, filepath.Dir(path))
+			dirs = append(dirs, at(path))
 		} else {
 			unplaced = true
 		}
 	}
-	slices.SortFunc(dirs, scope.Order)
-	return hidden, slices.CompactFunc(dirs, scope.SameName), unplaced
+	slices.SortFunc(dirs, func(a, b Obscured) int { return scope.Order(a.Dir, b.Dir) })
+	return hidden, slices.CompactFunc(dirs, func(a, b Obscured) bool { return scope.SameName(a.Dir, b.Dir) }), unplaced
 }
 
 // inUnitTree reports whether dir is a package directory of the Go tree of one of

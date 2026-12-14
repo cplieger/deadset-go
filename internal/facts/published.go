@@ -46,13 +46,12 @@ func (p *Published) Interfaces() []*types.Interface { return p.interfaces }
 // reaches them, each once.
 func (p *Published) Names() []*types.TypeName { return p.names }
 
-// ReachedFrom is what a package of the module at module may reach of one
-// configuration's target: the same reach as [Published], from the exports of every
-// target package Go's import rules let it import ([load.ImportableFrom]), internal
-// ones included.
-func (x *Index) ReachedFrom(module string) *Published {
+// ReachedFrom is what code of from may reach of one configuration's target: the
+// same reach as [Published], from the exports of every target package Go's import
+// rules let it import ([load.ImportableFrom]), internal ones included.
+func (x *Index) ReachedFrom(from load.Importer) *Published {
 	return reachOf(x, x.published.resolve, func(pkgPath string, main bool) bool {
-		return load.ImportableFrom(pkgPath, module, main)
+		return load.ImportableFrom(pkgPath, from, main)
 	})
 }
 
