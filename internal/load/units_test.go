@@ -56,12 +56,12 @@ func TestLoadDropsAWalkedModuleThatDoesNotLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load(a tree with a module that does not load) = _, %v, want no error", err)
 	}
-	consumed := make(map[string]bool)
+	consumed := make(map[string]string)
 	for _, u := range got.Units {
-		consumed[u.Path] = u.UnanalysedConsumer
+		consumed[u.Path] = strings.Join(u.Unanalysed, " ")
 	}
-	if want := map[string]bool{"example.com/a": false, "example.com/b": true}; !maps.Equal(consumed, want) {
-		t.Errorf("Load() read the units %v (path to unanalysed consumer), want %v", consumed, want)
+	if want := map[string]string{"example.com/a": "", "example.com/b": "example.com/tool"}; !maps.Equal(consumed, want) {
+		t.Errorf("Load() read the units %v (path to the unanalysed modules importing it), want %v", consumed, want)
 	}
 	if len(got.Dropped) != 1 || got.Dropped[0].Dir != filepath.Join(root, "tool") {
 		t.Fatalf("Load() dropped %+v, want the tool module alone", got.Dropped)
@@ -152,8 +152,8 @@ func TestLoadReadsTheUnderscoredPackagesOfTheModuleAsANestedConsumer(t *testing.
 	if !slices.Equal(loaded, want) {
 		t.Errorf("Load() read the nested packages %v, want %v", loaded, want)
 	}
-	if len(got.Dropped) != 0 || got.Units[0].UnanalysedConsumer {
-		t.Errorf("Load() dropped %v and flagged %t, want neither", got.Dropped, got.Units[0].UnanalysedConsumer)
+	if len(got.Dropped) != 0 || got.Units[0].Unanalysed != nil {
+		t.Errorf("Load() dropped %v and read the unanalysed modules %q, want neither", got.Dropped, got.Units[0].Unanalysed)
 	}
 }
 
@@ -230,7 +230,7 @@ func TestLoadReadsANestedModuleAsAConsumerOfTheUnitItReplaces(t *testing.T) {
 	if want := []string{"example.com/b/underscored", "example.com/b/absolute", "example.com/b/examples"}; !slices.Equal(nested, want) {
 		t.Errorf("Load() read the nested consumers %v, want %v", nested, want)
 	}
-	if len(got.Consumers) != 0 || len(got.Dropped) != 0 || got.Units[0].UnanalysedConsumer {
+	if len(got.Consumers) != 0 || len(got.Dropped) != 0 || got.Units[0].Unanalysed != nil {
 		t.Errorf("Load() read the consumers %v and dropped %v, want neither, and no unanalysed consumer", got.Consumers, got.Dropped)
 	}
 	if referencing := got.Referencing(); len(referencing) != 3 {
@@ -249,9 +249,9 @@ func TestLoadReadsANestedModuleAsAConsumerOfTheUnitItReplaces(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load(a module with nested consumers that do not load) = _, %v, want no error", err)
 	}
-	if len(got.Nested) != 0 || len(got.Dropped) != 2 || !got.Units[0].UnanalysedConsumer {
-		t.Fatalf("Load() read the nested consumers %v, dropped %v and flagged %t, want none, the two modules and true",
-			got.Nested, got.Dropped, got.Units[0].UnanalysedConsumer)
+	if want := []string{"example.com/b/broken", "example.com/tool"}; len(got.Nested) != 0 || len(got.Dropped) != 2 || !slices.Equal(got.Units[0].Unanalysed, want) {
+		t.Fatalf("Load() read the nested consumers %v, dropped %v and read the unanalysed modules %q, want none, the two modules and %q",
+			got.Nested, got.Dropped, got.Units[0].Unanalysed, want)
 	}
 	for _, dropped := range got.Dropped {
 		first, _, _ := strings.Cut(dropped.Err.Error(), "\n")
@@ -304,8 +304,9 @@ func TestLoadDropsAModuleTheGoCommandRefusesToList(t *testing.T) {
 			if len(got.Dropped) != 1 || got.Dropped[0].Dir != filepath.Join(root, test.dir) {
 				t.Fatalf("Load() dropped %+v, want the %s module alone", got.Dropped, test.dir)
 			}
-			if !got.Units[0].UnanalysedConsumer {
-				t.Errorf("Load() left %s unflagged, want it read as required by a module the run did not analyze", got.Units[0].Path)
+			if want := []string{"example.com/b/unlistable"}; !slices.Equal(got.Units[0].Unanalysed, want) {
+				t.Errorf("Load() read the unanalysed modules %q of %s, want %q: the dropped module requires it",
+					got.Units[0].Unanalysed, got.Units[0].Path, want)
 			}
 			if first, _, _ := strings.Cut(got.Dropped[0].Err.Error(), "\n"); !strings.Contains(first, "example.com/absent") {
 				t.Errorf("Load() dropped the module with the first line %q, want it to name example.com/absent", first)
@@ -449,8 +450,9 @@ func TestLoadDropsAWorkspaceReaderWhoseModuleFileOnlyTheToolchainReads(t *testin
 	if len(got.Dropped) != 1 || got.Dropped[0].Dir != filepath.Join(root, "app") || !errors.Is(got.Dropped[0].Err, errModuleFile) {
 		t.Fatalf("Load() dropped %+v, want the app reader alone, with %v", got.Dropped, errModuleFile)
 	}
-	if len(got.Nested) != 1 || got.Nested[0].ID != "example.com/other" || !got.Units[0].UnanalysedConsumer {
-		t.Errorf("Load() read the nested consumers %v and flagged the unit %t, want example.com/other and true", got.Nested, got.Units[0].UnanalysedConsumer)
+	if len(got.Nested) != 1 || got.Nested[0].ID != "example.com/other" || !slices.Equal(got.Units[0].Unanalysed, []string{""}) {
+		t.Errorf("Load() read the nested consumers %v and the unanalysed modules %q, want example.com/other and one of any path",
+			got.Nested, got.Units[0].Unanalysed)
 	}
 	if !slices.ContainsFunc(got.LeftOut, func(p LeftOutPackage) bool {
 		return p.Reason == LeftOutUnanswered && p.Dir == filepath.Join(root, "other")

@@ -46,8 +46,23 @@ func (p *Published) Interfaces() []*types.Interface { return p.interfaces }
 // reaches them, each once.
 func (p *Published) Names() []*types.TypeName { return p.names }
 
+// ReachedFrom is what a package of the module at module may reach of one
+// configuration's target: the same reach as [Published], from the exports of every
+// target package Go's import rules let it import ([load.ImportableFrom]), internal
+// ones included.
+func (x *Index) ReachedFrom(module string) *Published {
+	return reachOf(x, x.published.resolve, func(pkgPath string, main bool) bool {
+		return load.ImportableFrom(pkgPath, module, main)
+	})
+}
+
 // publishedOf reads the published API of one configuration's target.
 func publishedOf(x *Index, rs *resolve.Resolver) *Published {
+	return reachOf(x, rs, load.Published)
+}
+
+// reachOf reads what the exports of every target package from reports reach.
+func reachOf(x *Index, rs *resolve.Resolver, from func(pkgPath string, main bool) bool) *Published {
 	p := &Published{
 		target:  make(map[string]bool),
 		reached: make(map[string]bool),
@@ -60,7 +75,7 @@ func publishedOf(x *Index, rs *resolve.Resolver) *Published {
 			continue
 		}
 		p.target[rs.PackageKey(pkg.Types)] = true
-		if load.Published(pkg.PkgPath, pkg.Name == mainPackage) {
+		if from(pkg.PkgPath, pkg.Name == mainPackage) {
 			p.packages = append(p.packages, pkg)
 		}
 	}

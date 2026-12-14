@@ -159,7 +159,8 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 	if err := l.missed(&r); err != nil {
 		return Result{}, err
 	}
-	r.Hidden, r.Obscured = top.obscured(&r)
+	var unplaced bool
+	r.Hidden, r.Obscured, unplaced = top.obscured(&r)
 	r.Unlisted, r.unlisted = unlistedDirs(l.unlisted), l.unlisted
 	left, files := r.leftOutPackages(l.loaded, l.unloaded)
 	compiled, counted := compiledFiles(&r, l.loaded)
@@ -167,7 +168,7 @@ func load(ctx context.Context, top *Topology, c *Configuration, trees *syntaxCac
 		left: left, files: files, candidates: l.candidates, commands: unlistedCommandsOf(top.root, l.unlisted),
 		targets: r.targetIDs(), compiled: compiled, counted: counted,
 	}
-	r.markUnanalysedConsumers(len(top.Unread) > 0 || len(r.Hidden) > 0)
+	r.markUnanalysedConsumers(unplaced)
 	return r, nil
 }
 

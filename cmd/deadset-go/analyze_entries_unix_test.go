@@ -470,15 +470,17 @@ func TestAnalyzeMeetsAFileTheToolchainWouldBlockOn(t *testing.T) {
 			name: "a_package_holding_a_pipe_imported_through_a_link_to_an_ancestor", entry: "p/r/x.go", tree: ancestor,
 			links: map[string]string{"p/q/up": ".."}, make: sandbox.Fifo, code: "findings",
 			// The scan hides the pipe at both spellings, and the note names it once,
-			// where its directory resolves.
+			// where its directory resolves. The hidden file may import p/q, so q.go
+			// is not reported, while r.go is: no file of p/r imports its own package.
 			hidden:   []string{"p/r/x.go p/r/x.go"},
-			findings: map[string]vocab.Class{"unused": vocab.Certain, "q.go": vocab.Certain, "r.go": vocab.Certain},
+			findings: map[string]vocab.Class{"unused": vocab.Certain, "r.go": vocab.Certain},
 		},
 		{
 			name: "a_package_holding_a_pipe_a_link_to_an_ancestor_reaches_imported_directly", entry: "p/r/x.go", tree: direct,
 			links: map[string]string{"p/q/up": ".."}, make: sandbox.Fifo, code: "findings",
+			// The hidden file may import p/q, so q.go is not reported.
 			hidden:   []string{"p/r/x.go p/r/x.go"},
-			findings: map[string]vocab.Class{"unused": vocab.Certain, "q.go": vocab.Certain},
+			findings: unused,
 		},
 		{
 			name: "a_graph_of_links_whose_paths_multiply_behind_a_link_out_of_the_target", entry: "out/L9/z.go", tree: linked, target: "m",

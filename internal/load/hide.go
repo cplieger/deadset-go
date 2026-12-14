@@ -414,8 +414,9 @@ func (top *Topology) writeOverlay() (path string, remove func(), err error) {
 // obscured is every hidden entry with a source file's name in a directory that
 // holds a package r lists or in a package directory of one of r's units, whose
 // code the analysis does not see, and the directory of each such entry and of
-// each unopenable Go file there ([program.6]).
-func (top *Topology) obscured(r *Result) (hidden, dirs []string) {
+// each unopenable Go file there ([program.6]), and whether an entry the walk
+// could not read lies anywhere else, where it may hold a module of any path.
+func (top *Topology) obscured(r *Result) (hidden, dirs []string, unplaced bool) {
 	listed := make(map[string]bool)
 	for _, held := range [][]*packages.Package{r.Packages, packagesOf(r.Nested), packagesOf(r.Consumers)} {
 		packages.Visit(held, nil, func(p *packages.Package) { listed[p.Dir] = true })
@@ -432,10 +433,12 @@ func (top *Topology) obscured(r *Result) (hidden, dirs []string) {
 	for _, path := range top.Unread {
 		if buildconstraint.IsSourceFile(filepath.Base(path)) && in(path, false) {
 			dirs = append(dirs, filepath.Dir(path))
+		} else {
+			unplaced = true
 		}
 	}
 	slices.SortFunc(dirs, scope.Order)
-	return hidden, slices.CompactFunc(dirs, scope.SameName)
+	return hidden, slices.CompactFunc(dirs, scope.SameName), unplaced
 }
 
 // inUnitTree reports whether dir is a package directory of the Go tree of one of
