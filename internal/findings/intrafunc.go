@@ -214,7 +214,8 @@ func (g *intrafunc) twinned(id inventory.SymbolID, decl *ast.FuncDecl) bool {
 }
 
 // callersUnknown reports whether a program names one declaration, a left-out
-// package may call it ([pass.leftOutReaches]), or it is part of a library's
+// package or a dropped module may call it ([pass.leftOutReaches],
+// [pass.unanalysedReaches]), or it is part of a library's
 // importable surface, and so its callers are not all in the loaded graph, the
 // unused-result kind's precondition. It reads the narrowing kinds' completeness
 // declaration, because a consumer set loaded whole is every caller only where the
@@ -227,7 +228,7 @@ func (g *intrafunc) callersUnknown(id inventory.SymbolID) bool {
 	switch {
 	case symbol == nil:
 		return false
-	case g.in.leftOutReaches(symbol):
+	case g.in.leftOutReaches(symbol), g.in.unanalysedReaches(symbol):
 		return true
 	case !symbol.Exported || !g.in.importable(symbol):
 		return false

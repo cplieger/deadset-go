@@ -300,7 +300,8 @@ func fileNeverImported(in *pass) ([]draft, error) {
 }
 
 // unreachedPackages is every package of the target, by [pass.packageKey], that no
-// import reaches, a left-out package's included, no root names, and whose every declaration is a candidate of the
+// import reaches, a left-out package's included, no dropped module may import
+// ([pass.unanalysedImports]), no root names, and whose every declaration is a candidate of the
 // sweep, a package whose files declare nothing among them. A declaration the sweep
 // did not judge dead keeps the package's files out of the set whatever held it
 // live, which for a package nothing imports is an exemption: a use no reference
@@ -316,6 +317,9 @@ func unreachedPackages(in *pass) map[string]bool {
 		switch {
 		case symbol.Kind == inventory.KindFile:
 			files[in.packageOf(symbol)] = true
+			if in.unanalysedImports(symbol) {
+				imported[in.packageOf(symbol)] = true
+			}
 		case symbol.Kind == inventory.KindPackage:
 		case in.candidateOf(symbol.ID) == nil:
 			live[in.packageOf(symbol)]++

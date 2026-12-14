@@ -4,8 +4,10 @@ import (
 	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 
 	"github.com/cplieger/deadset-go/v2/internal/exempt"
+	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
 	"github.com/cplieger/deadset-go/v2/internal/liveness"
 	"github.com/cplieger/deadset-go/v2/internal/load"
@@ -33,11 +35,15 @@ type pass struct {
 
 	// unlinked is every package no build links in any configuration that loads it,
 	// by [pass.packageKey], unanalysed every unit by its target-relative
-	// directory, flagged where it has an unanalysed consumer, and exposed every type
-	// the published API reaches: the facts the reachability class reads.
+	// directory with the module path of each unanalysed module that may import its
+	// packages ([load.Unit.Unanalysed]), exposed every type the published API
+	// reaches, and exposedTo by each such module path every type the exports it may
+	// import reach ([facts.Index.ReachedFrom]): the facts the reachability class
+	// reads.
 	unlinked   map[string]bool
-	unanalysed map[string]bool
+	unanalysed map[string][]string
 	exposed    map[inventory.SymbolID]bool
+	exposedTo  map[string]map[inventory.SymbolID]bool
 
 	// obscured is every target-relative package directory holding code the
 	// analysis does not see ([load.Result.Obscured]).
@@ -87,6 +93,10 @@ type pass struct {
 	// withdrawnMarks marks the pass over the sweep with every mark withdrawn
 	// ([pass.withdrawn]), which reports a member of a dead container on its own.
 	withdrawnMarks bool
+
+	// obscuredOutside reports a directory of [load.Result.Obscured] outside the
+	// target.
+	obscuredOutside bool
 }
 
 // classesOf is the facts the reachability class reads, which need no sweep, read
@@ -104,8 +114,9 @@ func classesOf(in *Input) (*pass, error) {
 		dirs:       make(map[string][]string),
 		children:   make(map[inventory.SymbolID][]inventory.SymbolID),
 		unlinked:   make(map[string]bool),
-		unanalysed: make(map[string]bool),
+		unanalysed: make(map[string][]string),
 		exposed:    make(map[inventory.SymbolID]bool),
+		exposedTo:  make(map[string]map[inventory.SymbolID]bool),
 		obscured:   make(map[string]bool),
 
 		leftOutReached:  make(map[string]bool),
@@ -295,36 +306,66 @@ type packageFacts struct {
 
 // readPackages reads one configuration's packages: the directories of each import
 // path, its main packages, which nothing outside the module can import, which of
-// its packages no build links, its units, flagged where it gives one an
-// unanalysed consumer, the directories holding code it does not see, and the types
-// its published API reaches ([facts.Published]).
+// its packages no build links, its units with the unanalysed modules that may
+// import each, the directories holding code it does not see, the types its
+// published API reaches ([facts.Published]) and those each unanalysed module may
+// reach ([facts.Index.ReachedFrom]).
 func (in *pass) readPackages(one *Configured, held *packageFacts) {
 	if one.Result != nil {
 		in.readPackageDirs(one.Result, held)
 		in.readUnits(one.Result)
 		readLeftOut(one.Result, scope.RootOf(in.Root), held)
 	}
-	if one.Facts != nil {
-		for _, name := range one.Facts.Published().Names() {
-			if id, inInventory := one.Resolve.Object(name); inInventory {
-				in.exposed[id] = true
+	if one.Facts == nil {
+		return
+	}
+	readExposed(one, one.Facts.Published(), in.exposed)
+	if one.Result == nil {
+		return
+	}
+	read := make(map[string]bool)
+	for _, unit := range one.Result.Units {
+		for _, module := range unit.Unanalysed {
+			if read[module] {
+				continue
 			}
+			read[module] = true
+			if in.exposedTo[module] == nil {
+				in.exposedTo[module] = make(map[inventory.SymbolID]bool)
+			}
+			readExposed(one, one.Facts.ReachedFrom(module), in.exposedTo[module])
 		}
 	}
 }
 
-// readUnits reads which of r's units have an unanalysed consumer and which
-// directories hold code r does not see, each by its target-relative path.
+// readExposed adds to exposed every declaration of the inventory that one
+// configuration's reach names.
+func readExposed(one *Configured, reach *facts.Published, exposed map[inventory.SymbolID]bool) {
+	for _, name := range reach.Names() {
+		if id, inInventory := one.Resolve.Object(name); inInventory {
+			exposed[id] = true
+		}
+	}
+}
+
+// readUnits reads the unanalysed modules that may import each of r's units, each
+// once in path order, and which directories hold code r does not see, each by its
+// target-relative path. A unit no unanalysed module imports is held with none, so
+// it shadows the unit holding it ([pass.unanalysedImporters]).
 func (in *pass) readUnits(r *load.Result) {
 	root := scope.RootOf(in.Root)
 	for _, unit := range r.Units {
 		if dir, inside := root.Place(unit.Dir); inside {
-			in.unanalysed[dir] = in.unanalysed[dir] || unit.UnanalysedConsumer
+			merged := append(slices.Clone(in.unanalysed[dir]), unit.Unanalysed...)
+			slices.Sort(merged)
+			in.unanalysed[dir] = slices.Compact(merged)
 		}
 	}
 	for _, dir := range r.Obscured {
 		if rel, inside := root.Place(dir); inside {
 			in.obscured[rel] = true
+		} else {
+			in.obscuredOutside = true
 		}
 	}
 }

@@ -107,18 +107,24 @@ type Unit struct {
 	// [Result.Packages] in the same order.
 	Packages []*packages.Package
 
-	// UnanalysedConsumer reports a unit whose module a [Dropped] module's build
-	// resolves ([Topology.consumes]), or any unit of a tree with a path the run cannot read
-	// ([Topology.Unread]) or an entry it hid ([Result.Hidden]), so code the run did
-	// not analyze may import its exports.
-	UnanalysedConsumer bool
+	// Unanalysed is the module path of each [Dropped] module whose build resolves
+	// the unit's module ([Topology.consumes]), each once, in path order, so code the
+	// run did not analyze may import any package of the unit that Go's import rules
+	// let a package of that module import, internal ones included. An empty path is
+	// code that may hold a module file of any path: a dropped module whose module
+	// file or module graph the run could not read, which may resolve every unit, and
+	// in every unit an entry of the tree the run cannot read ([Topology.Unread]) that
+	// is no source file of a package directory. Code of such a directory the run
+	// does not see is [Result.Obscured], which may import any package but its own.
+	Unanalysed []string
 }
 
 // Dropped is one module the configuration did not load: its directory and the
 // error that dropped it.
 type Dropped struct {
-	Err error
-	Dir string
+	Err  error
+	Dir  string
+	Path string // the module path its module file declares, empty where it has none or the run cannot read it
 
 	consumes []string // the module path of every unit its build resolves ([Topology.consumes])
 
@@ -135,26 +141,34 @@ type Dropped struct {
 // droppedOf is m dropped with err.
 func droppedOf(m *discoveredModule, err error) Dropped {
 	d := Dropped{
-		Dir: m.Dir, Err: err, Unreadable: m.File == nil || m.FileErr != nil || m.WorkspaceErr != nil || m.buildsUnknown,
+		Dir: m.Dir, Path: m.Path, Err: err, Unreadable: m.File == nil || m.FileErr != nil || m.WorkspaceErr != nil || m.buildsUnknown,
 		irregular: irregular(m.Refused), offline: m.scriptsBlock, consumes: m.builds.all(),
 	}
 	return d
 }
 
-// markUnanalysedConsumers flags every unit the build of a dropped module resolves,
-// and every unit where the run could not ask, because then it may resolve any of
-// them, or where unread holds, because code the tree
-// holds where the run cannot read it may import any of them.
+// markUnanalysedConsumers gives every unit the module path of each dropped module
+// whose build resolves it ([Unit.Unanalysed]), and an empty one where the run could
+// not ask, because then it may resolve any of them under any path, or where unread
+// holds, because an entry the run cannot read outside a package directory may hold
+// a module of any path that imports any of them.
 func (r *Result) markUnanalysedConsumers(unread bool) {
 	for i := range r.Units {
-		r.Units[i].UnanalysedConsumer = unread
-	}
-	for _, dropped := range r.Dropped {
-		for i := range r.Units {
-			if dropped.Unreadable || slices.Contains(dropped.consumes, r.Units[i].Path) {
-				r.Units[i].UnanalysedConsumer = true
+		unit := &r.Units[i]
+		unit.Unanalysed = nil
+		if unread {
+			unit.Unanalysed = append(unit.Unanalysed, "")
+		}
+		for _, dropped := range r.Dropped {
+			switch {
+			case dropped.Unreadable:
+				unit.Unanalysed = append(unit.Unanalysed, "")
+			case slices.Contains(dropped.consumes, unit.Path):
+				unit.Unanalysed = append(unit.Unanalysed, dropped.Path)
 			}
 		}
+		slices.Sort(unit.Unanalysed)
+		unit.Unanalysed = slices.Compact(unit.Unanalysed)
 	}
 }
 

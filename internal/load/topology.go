@@ -410,7 +410,7 @@ func declaredConsumers(ctx context.Context, root scope.Root, declared []scope.Mo
 			return nil, fmt.Errorf("load: %w", err)
 		}
 		consumer := discoveredModule{Dir: d.Path, ID: d.ID}
-		consumer.File, consumer.FileErr = readModuleFile(root, d.Path)
+		consumer.setFile(readModuleFile(root, d.Path))
 		if irregular(consumer.FileErr) {
 			return nil, consumer.FileErr
 		}
@@ -573,6 +573,15 @@ func walkedUnits(target string, dirs []string) bool {
 	})
 }
 
+// setFile gives m its module file, the error reading it and the module path the
+// file declares.
+func (m *discoveredModule) setFile(file *ModuleFile, err error) {
+	m.File, m.FileErr = file, err
+	if file != nil && file.Syntax.Module != nil {
+		m.Path = file.Syntax.Module.Mod.Path
+	}
+}
+
 // discoverModule is the module whose toolchain runs from dir, loading under the
 // workspace file that governs dir where it lists dir, which is the file `go build`
 // in dir reads, and under no workspace otherwise. Where the toolchain cannot read
@@ -580,10 +589,7 @@ func walkedUnits(target string, dirs []string) bool {
 // names the file relative to root.
 func discoverModule(ctx context.Context, root scope.Root, dir string) (discoveredModule, error) {
 	m := discoveredModule{Dir: dir, Workspace: workspaceOff}
-	m.File, m.FileErr = readModuleFile(root, dir)
-	if m.File != nil && m.File.Syntax.Module != nil {
-		m.Path = m.File.Syntax.Module.Mod.Path
-	}
+	m.setFile(readModuleFile(root, dir))
 	if irregular(m.FileErr) {
 		return m, m.FileErr
 	}
@@ -614,7 +620,7 @@ func (top *Topology) nestedModules(ctx context.Context, declared []scope.Module)
 			return nil
 		}
 		m := discoveredModule{Dir: path, Workspace: workspaceOff}
-		m.File, m.FileErr = readModuleFile(top.root, path)
+		m.setFile(readModuleFile(top.root, path))
 		if workspace, err := scope.WorkspaceOf(ctx, top.root, path); err == nil && workspace.Lists(path) {
 			m.Workspace = workspace.File
 		}
@@ -656,7 +662,7 @@ func (top *Topology) readers(ctx context.Context, declared []scope.Module) ([]di
 		m := discoveredModule{Dir: member, Workspace: workspace.File}
 		// A workspace member is a module root of its own: the toolchain reads the module
 		// file in its directory and none above it.
-		m.File, m.FileErr = parseModuleFile(top.root, filepath.Join(member, moduleFileName))
+		m.setFile(parseModuleFile(top.root, filepath.Join(member, moduleFileName)))
 		if irregular(m.FileErr) {
 			return nil, m.FileErr
 		}

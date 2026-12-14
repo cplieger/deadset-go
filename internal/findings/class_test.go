@@ -366,15 +366,43 @@ func TestTheClassOfAFieldOfAnUnexposedUnexportedTypeIsCertain(t *testing.T) {
 func TestAnUnanalysedConsumerIsReadFromTheInnermostUnitWhateverTheMapOrder(t *testing.T) {
 	t.Parallel()
 	in := &Input{Root: "/r", Per: configs{{Result: &load.Result{Units: []load.Unit{
-		{Dir: "/r", UnanalysedConsumer: true},
+		{Dir: "/r", Unanalysed: []string{"example.com/tool"}},
 		{Dir: "/r/x"},
 	}}}}}
 	for range 64 {
-		if mustPass(t, in).unanalysedConsumer(&inventory.Symbol{File: "x/a.go"}) {
-			t.Fatal("unanalysedConsumer(x/a.go) = true with the root unit flagged and unit x not, want false")
+		if mustPass(t, in).unanalysedImports(&inventory.Symbol{File: "x/a.go", PkgPath: "example.com/r/x"}) {
+			t.Fatal("unanalysedImports(x/a.go) = true with the root unit read and unit x not, want false")
 		}
-		if !mustPass(t, in).unanalysedConsumer(&inventory.Symbol{File: "a.go"}) {
-			t.Fatal("unanalysedConsumer(a.go) = false with the root unit flagged, want true")
+		if !mustPass(t, in).unanalysedImports(&inventory.Symbol{File: "a.go", PkgPath: "example.com/r"}) {
+			t.Fatal("unanalysedImports(a.go) = false with the root unit read, want true")
+		}
+	}
+}
+
+// A dropped module may import a package of the unit by Go's import rules: any
+// importable one, and one below an internal element whose parent its module path
+// is, lies below or holds, at any depth; one of any path may import every one.
+func TestAnUnanalysedModuleImportsWhatGoLetsItImport(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		module, pkgPath string
+		want            bool
+	}{
+		{"example.com/r/internal/gen", "example.com/r/internal/x", true},
+		{"example.com/r/internal/gen", "example.com/r/a/internal/y", false},
+		{"example.com/r/a/tool", "example.com/r/a/internal/y", true},
+		{"example.com/r", "example.com/r/a/internal/y", true},
+		{"example.com/r/internal/gen", "example.com/r/a/b", true},
+		{"example.com/other", "example.com/r/internal/x", false},
+		{"example.com/r2", "example.com/r/internal/x", false},
+		{"example.com/r/internal/gen", "example.com/r/internal/gen/internal/z", true},
+		{"example.com/r/internal/gen", "example.com/r/internal/x/internal/z", false},
+		{"", "example.com/r/a/internal/y", true},
+	} {
+		in := &Input{Root: "/r", Per: configs{{Result: &load.Result{Units: []load.Unit{{Dir: "/r", Unanalysed: []string{test.module}}}}}}}
+		symbol := &inventory.Symbol{File: "p/a.go", PkgPath: test.pkgPath}
+		if got := mustPass(t, in).unanalysedImports(symbol); got != test.want {
+			t.Errorf("unanalysedImports(%s) with the unanalysed module %q = %t, want %t", test.pkgPath, test.module, got, test.want)
 		}
 	}
 }
