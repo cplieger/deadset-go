@@ -27,6 +27,10 @@ type flowGraph struct {
 	typeArgs   []arrival
 	assertions []fieldAssertion
 
+	// handoffs is every value the program hands a package outside it, whose
+	// reflect handles reach that package ([encodingFlow.keepHanded]).
+	handoffs []handoff
+
 	// reflected is every operand the program hands to reflect.ValueOf, and
 	// interfaceValued whether it takes reflect.Value's Interface as a value.
 	// described is every operand it hands to reflect.TypeOf and every type
@@ -100,7 +104,7 @@ type fieldWrites struct {
 func (f *encodingFlow) readFlow() {
 	in := f.kept.in
 	f.graph = flowGraph{
-		stored: newStoredTypes(f.edge.sites, f.typeArgs, in.Facts.Callees()),
+		stored: newStoredTypes(f.edge.sites, f.typeArgs, in.Facts.Callees(), f.own),
 		writes: fieldWrites{
 			assigned:   make(map[token.Position]bool),
 			every:      make(map[token.Position]bool),
@@ -169,11 +173,13 @@ func (r *declarationReader) visit(n ast.Node, stack []ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.CallExpr:
 		f.readCall(r.info, r.decl, r.enclosing, r.dir, n)
+		r.handOff(n)
 		r.reflectedOperand(n)
 		r.typeAssertion(n)
 	case *ast.ReturnStmt:
 		if r.answered && !inLiteral {
 			f.returnedValues(r.info, r.enclosing, n, &r.returns)
+			r.handReturned(n)
 		}
 	case *ast.TypeAssertExpr:
 		if n.Type != nil {
