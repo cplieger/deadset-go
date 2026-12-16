@@ -75,18 +75,22 @@ func (s *storedTypes) handles(n storeNode) heldHandles {
 // handle is the node of the reflect handle one expression makes: for a call of
 // reflect.TypeFor, reflect.TypeOf or reflect.ValueOf, the call's own, which describes
 // what the call is given; for any other call of reflect giving a handle, and a field
-// of a StructField or a Method, a node filled from each handle it derives from; and
-// for a call of a function outside the program giving one, [untrackedHandle].
+// of a StructField or a Method that holds a handle, a node filled from each handle it
+// derives from; and for a call of a function outside the program giving one,
+// [untrackedHandle]. A field's node also holds what the program stores in the field,
+// which may be a value of its own type that is no handle the program made.
 func (w *storeWalk) handle(expr ast.Expr) (storeNode, bool) {
 	switch e := ast.Unparen(expr).(type) {
 	case *ast.CallExpr:
 		return w.handleCall(e)
 	case *ast.SelectorExpr:
-		if field := selectedField(w.info, e); field == nil || !carriesHandle(w.info.TypeOf(e.X)) {
+		field := selectedField(w.info, e)
+		if field == nil || !carriesHandle(w.info.TypeOf(e.X)) || !carriesHandle(field.Type()) {
 			return storeNode{}, false
 		}
 		node := storeNode{at: w.sites.position(e.Sel.Pos()), param: placeNode}
 		w.deriveHandle(node, e.X)
+		w.store(node, w.storedValueOf(e, field.Type()))
 		return node, true
 	}
 	return storeNode{}, false

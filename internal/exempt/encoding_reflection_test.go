@@ -1495,3 +1495,29 @@ func splitByConfidence(found []Exemption, refOf map[inventory.SymbolID]string) (
 	slices.Sort(possible)
 	return slices.Compact(held), slices.Compact(possible)
 }
+
+// A field of reflect metadata that holds a handle also holds what the program
+// stores in it: a value of the program's own type stored in a StructField's Type
+// field reaches the encoder its holder is handed to, which calls its MarshalJSON. A
+// field that holds no handle, a struct field's name, carries none to a dependency,
+// so the method that dependency calls on a handle stays unkept.
+func TestEncodingReflectionReadsWhatAHandleFieldStoresAndNoHandleFromAName(t *testing.T) {
+	t.Parallel()
+	refs := retainedRefs(t, analysisOf(t, "encoding-reflection-handle-fields.txtar", Options{}), vocab.EncodingReflection)
+
+	for _, test := range []struct {
+		how      string
+		typeName string
+		want     []string
+	}{
+		{how: "a wrapper stored in a StructField's Type field", typeName: "wrapped", want: qualify("example.com/fields", "wrapped", "MarshalJSON")},
+		{how: "a struct field's name boxed and handed on", typeName: "described", want: qualify("example.com/fields", "described", "X")},
+	} {
+		t.Run(strings.ReplaceAll(test.how, " ", "_"), func(t *testing.T) {
+			if got := membersOf(refs, test.typeName); !slices.Equal(got, test.want) {
+				t.Errorf("EncodingReflectionDetector(encoding-reflection-handle-fields.txtar) retained, for %s,\ngot  %v\nwant %v",
+					test.how, got, test.want)
+			}
+		})
+	}
+}
