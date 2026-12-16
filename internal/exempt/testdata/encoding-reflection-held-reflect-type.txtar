@@ -1,0 +1,322 @@
+A command hands a dependency a reflect.Type or a reflect.Value of its own types,
+and the dependency asserts its own unexported interfaces on the zero value of
+each type and of each field type, as reflect.TypeAssert[I](reflect.Zero(t))
+does. The handle is held as a map literal's value inside a struct literal and
+handed on through a package variable, as a map literal's key, a slice element,
+an array element, a struct field reached through two struct literals and a
+pointer, a variadic argument, a function's return value, an element a generic
+container of the program stores, a struct field written straight at the call,
+a reflect.Value, the receiver of a dependency's method, the result of a method
+answering a dependency's interface, a program function's variadic parameter it
+forwards, a range variable over a slice it is given, and the result of a
+function value. One type's reflect.Type stays in a map the dependency is never
+handed, and one is only named.
+
+-- go.mod --
+module example.com/held
+
+go 1.27.0
+
+require example.com/dep v0.0.0
+
+replace example.com/dep => ./dep
+-- main.go --
+package main
+
+import (
+	"reflect"
+
+	"example.com/dep"
+)
+
+type mapValue struct{ N mapValueTally }
+
+func (mapValue) Count() (lo, hi int) { return 1, 20 }
+
+func (mapValue) Idle() int { return 0 }
+
+type mapValueTally int
+
+func (mapValueTally) Range() (lo, hi int64) { return 0, 9 }
+
+type mapKey struct{ N mapKeyTally }
+
+func (mapKey) Count() (lo, hi int) { return 1, 20 }
+
+type mapKeyTally int
+
+func (mapKeyTally) Range() (lo, hi int64) { return 0, 9 }
+
+type sliceElement struct{ N sliceElementTally }
+
+func (sliceElement) Count() (lo, hi int) { return 1, 20 }
+
+type sliceElementTally int
+
+func (sliceElementTally) Range() (lo, hi int64) { return 0, 9 }
+
+type arrayElement struct{ N arrayElementTally }
+
+func (arrayElement) Count() (lo, hi int) { return 1, 20 }
+
+type arrayElementTally int
+
+func (arrayElementTally) Range() (lo, hi int64) { return 0, 9 }
+
+type deepField struct{ N deepFieldTally }
+
+func (deepField) Count() (lo, hi int) { return 1, 20 }
+
+type deepFieldTally int
+
+func (deepFieldTally) Range() (lo, hi int64) { return 0, 9 }
+
+type variadic struct{ N variadicTally }
+
+func (variadic) Count() (lo, hi int) { return 1, 20 }
+
+type variadicTally int
+
+func (variadicTally) Range() (lo, hi int64) { return 0, 9 }
+
+type returned struct{ N returnedTally }
+
+func (returned) Count() (lo, hi int) { return 1, 20 }
+
+type returnedTally int
+
+func (returnedTally) Range() (lo, hi int64) { return 0, 9 }
+
+type generic struct{ N genericTally }
+
+func (generic) Count() (lo, hi int) { return 1, 20 }
+
+type genericTally int
+
+func (genericTally) Range() (lo, hi int64) { return 0, 9 }
+
+type directField struct{ N directFieldTally }
+
+func (directField) Count() (lo, hi int) { return 1, 20 }
+
+type directFieldTally int
+
+func (directFieldTally) Range() (lo, hi int64) { return 0, 9 }
+
+type typeOf struct{ N typeOfTally }
+
+func (typeOf) Count() (lo, hi int) { return 1, 20 }
+
+type typeOfTally int
+
+func (typeOfTally) Range() (lo, hi int64) { return 0, 9 }
+
+type valueOf struct{ N valueOfTally }
+
+func (valueOf) Count() (lo, hi int) { return 1, 20 }
+
+type valueOfTally int
+
+func (valueOfTally) Range() (lo, hi int64) { return 0, 9 }
+
+type stayed struct{ N stayedTally }
+
+func (stayed) Count() (lo, hi int) { return 1, 20 }
+
+type stayedTally int
+
+func (stayedTally) Range() (lo, hi int64) { return 0, 9 }
+
+type named struct{ N namedTally }
+
+func (named) Count() (lo, hi int) { return 1, 20 }
+
+type namedTally int
+
+func (namedTally) Range() (lo, hi int64) { return 0, 9 }
+
+type receiver struct{ N receiverTally }
+
+func (receiver) Count() (lo, hi int) { return 1, 20 }
+
+type receiverTally int
+
+func (receiverTally) Range() (lo, hi int64) { return 0, 9 }
+
+type answered struct{ N answeredTally }
+
+func (answered) Count() (lo, hi int) { return 1, 20 }
+
+type answeredTally int
+
+func (answeredTally) Range() (lo, hi int64) { return 0, 9 }
+
+type forwarded struct{ N forwardedTally }
+
+func (forwarded) Count() (lo, hi int) { return 1, 20 }
+
+type forwardedTally int
+
+func (forwardedTally) Range() (lo, hi int64) { return 0, 9 }
+
+type ranged struct{ N rangedTally }
+
+func (ranged) Count() (lo, hi int) { return 1, 20 }
+
+type rangedTally int
+
+func (rangedTally) Range() (lo, hi int64) { return 0, 9 }
+
+type lazy struct{ N lazyTally }
+
+func (lazy) Count() (lo, hi int) { return 1, 20 }
+
+type lazyTally int
+
+func (lazyTally) Range() (lo, hi int64) { return 0, 9 }
+
+var specs = map[string]dep.Spec{
+	"a": {Detail: reflect.TypeFor[mapValue]()},
+	"b": {Detail: reflect.TypeOf(typeOf{})},
+}
+
+var kept = map[string]reflect.Type{"s": reflect.TypeFor[stayed]()}
+
+type registry[V any] struct{ items []V }
+
+func (r *registry[V]) add(v V) { r.items = append(r.items, v) }
+
+func returnedType() reflect.Type { return reflect.TypeFor[returned]() }
+
+type describer struct{}
+
+func (describer) Describe() reflect.Type { return reflect.TypeFor[answered]() }
+
+func forward(ts ...reflect.Type) int { return dep.Variadic(ts...) }
+
+func rangeOver(ts []reflect.Type) int {
+	n := 0
+	for _, t := range ts {
+		n += dep.Variadic(t)
+	}
+	return n
+}
+
+func lazyType() reflect.Type { return reflect.TypeFor[lazy]() }
+
+func main() {
+	var reg registry[reflect.Type]
+	reg.add(reflect.TypeFor[generic]())
+	n := dep.NewCatalog(specs) +
+		dep.Keys(map[reflect.Type]string{reflect.TypeFor[mapKey](): "k"}) +
+		dep.Slice([]reflect.Type{reflect.TypeFor[sliceElement]()}) +
+		dep.Array([1]reflect.Type{reflect.TypeFor[arrayElement]()}) +
+		dep.Use(dep.Outer{Inner: &dep.Inner{Spec: dep.Spec{Detail: reflect.TypeFor[deepField]()}}}) +
+		dep.Variadic(reflect.TypeFor[variadic]()) +
+		dep.Variadic(returnedType()) +
+		dep.Slice(reg.items) +
+		dep.One(dep.Spec{Detail: reflect.TypeFor[directField]()}) +
+		dep.Value(reflect.ValueOf(valueOf{})) +
+		(&dep.Holder{T: reflect.TypeFor[receiver]()}).Read() +
+		dep.Describe(describer{}) +
+		forward(reflect.TypeFor[forwarded]()) +
+		rangeOver([]reflect.Type{reflect.TypeFor[ranged]()}) +
+		dep.Lazy(lazyType)
+	println(n, kept["s"].Name(), reflect.TypeFor[named]().Name())
+}
+-- dep/go.mod --
+module example.com/dep
+
+go 1.27.0
+-- dep/dep.go --
+package dep
+
+import "reflect"
+
+type (
+	counted interface{ Count() (lo, hi int) }
+	ranged  interface{ Range() (lo, hi int64) }
+)
+
+// Spec describes one detail.
+type Spec struct{ Detail reflect.Type }
+
+// Inner holds a spec.
+type Inner struct{ Spec Spec }
+
+// Outer holds an inner.
+type Outer struct{ Inner *Inner }
+
+func bounds(t reflect.Type) int {
+	n := 0
+	if _, ok := reflect.TypeAssert[counted](reflect.Zero(t)); ok {
+		n++
+	}
+	if t.Kind() == reflect.Struct {
+		for f := range t.Fields() {
+			if _, ok := reflect.TypeAssert[ranged](reflect.Zero(f.Type)); ok {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// NewCatalog reads the details of every set.
+func NewCatalog(sets ...map[string]Spec) int {
+	n := 0
+	for _, set := range sets {
+		for _, s := range set {
+			n += bounds(s.Detail)
+		}
+	}
+	return n
+}
+
+// Keys reads every key.
+func Keys(m map[reflect.Type]string) int {
+	n := 0
+	for t := range m {
+		n += bounds(t)
+	}
+	return n
+}
+
+// Slice reads every element.
+func Slice(ts []reflect.Type) int { return Variadic(ts...) }
+
+// Array reads every element.
+func Array(ts [1]reflect.Type) int { return Variadic(ts[:]...) }
+
+// Use reads the inner spec.
+func Use(o Outer) int { return bounds(o.Inner.Spec.Detail) }
+
+// Variadic reads every argument.
+func Variadic(ts ...reflect.Type) int {
+	n := 0
+	for _, t := range ts {
+		n += bounds(t)
+	}
+	return n
+}
+
+// One reads one spec.
+func One(s Spec) int { return bounds(s.Detail) }
+
+// Value reads one value's type.
+func Value(v reflect.Value) int { return bounds(v.Type()) }
+
+// Holder holds one type.
+type Holder struct{ T reflect.Type }
+
+// Read reads the held type.
+func (h *Holder) Read() int { return bounds(h.T) }
+
+// Describer describes one detail.
+type Describer interface{ Describe() reflect.Type }
+
+// Describe reads what d describes.
+func Describe(d Describer) int { return bounds(d.Describe()) }
+
+// Lazy reads the type f gives.
+func Lazy(f func() reflect.Type) int { return bounds(f()) }

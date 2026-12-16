@@ -53,6 +53,15 @@ type storedTypes struct {
 	// literalParams is the node of each parameter of a function literal the program
 	// assigns to a variable.
 	literalParams map[*types.Var]storeNode
+
+	// own is the program's package paths, described the reflect handle each call
+	// of reflect.TypeFor, reflect.TypeOf and reflect.ValueOf makes, at the call's
+	// node, and handleFrom the links only a handle's reading follows
+	// ([storedTypes.handles]).
+	own        map[string]bool
+	described  map[storeNode]reflectOrigin
+	handleFrom map[storeNode][]storeNode
+	handled    map[storeNode]heldHandles
 }
 
 // storedValue is what one expression carries into a place: a concrete type, the node
@@ -77,7 +86,7 @@ type storeWalk struct {
 // index of it, and an argument a call passes for a parameter. A stored
 // interface-typed parameter stands for every argument the program's calls pass for
 // it, and a parameter no call passes adds nothing.
-func newStoredTypes(sites *declarationSites, typeArgs *facts.Instantiations, callees *facts.Callees) *storedTypes {
+func newStoredTypes(sites *declarationSites, typeArgs *facts.Instantiations, callees *facts.Callees, own map[string]bool) *storedTypes {
 	return &storedTypes{
 		sites:    sites,
 		typeArgs: typeArgs,
@@ -90,6 +99,11 @@ func newStoredTypes(sites *declarationSites, typeArgs *facts.Instantiations, cal
 		abstract: make(map[*types.Func]bool),
 
 		literalParams: make(map[*types.Var]storeNode),
+
+		own:        own,
+		described:  make(map[storeNode]reflectOrigin),
+		handleFrom: make(map[storeNode][]storeNode),
+		handled:    make(map[storeNode]heldHandles),
 	}
 }
 
@@ -356,6 +370,8 @@ func (w *storeWalk) visit(n ast.Node, inLiteral bool) {
 		if !inLiteral {
 			w.returned(n)
 		}
+	case *ast.RangeStmt:
+		w.rangedHandles(n)
 	}
 }
 
@@ -553,6 +569,7 @@ func (w *storeWalk) assign(s *ast.AssignStmt) {
 	}
 	if len(s.Rhs) == 1 && len(s.Lhs) > 1 {
 		w.fromCall(s.Lhs, s.Rhs[0])
+		w.unreadHandles(s.Lhs, s.Rhs[0])
 	}
 	if len(s.Lhs) != len(s.Rhs) {
 		return
@@ -574,6 +591,7 @@ func (w *storeWalk) valueSpec(spec *ast.ValueSpec) {
 			names = append(names, name)
 		}
 		w.fromCall(names, spec.Values[0])
+		w.unreadHandles(names, spec.Values[0])
 	}
 	if len(spec.Names) != len(spec.Values) {
 		return
@@ -756,13 +774,32 @@ func isAppend(info *types.Info, call *ast.CallExpr) bool {
 // interface-typed variable it names, or the one result of the call it is. A value of a
 // type parameter's type is stored as that type, which stands for its type arguments
 // ([storedTypes.reaching]), and, where it names a parameter, for every argument the
-// program passes for that parameter.
+// program passes for that parameter. A reflect handle carries [storeWalk.handle]'s
+// node, or [untrackedHandle] where the stores do not follow it.
 func (w *storeWalk) valueOf(expr ast.Expr) storedValue {
 	expr = w.unconverted(expr)
 	t := w.info.TypeOf(expr)
 	if t == nil {
 		return storedValue{}
 	}
+	if node, made := w.handle(expr); made {
+		held := storedValue{from: &node}
+		if !types.IsInterface(t) {
+			held.concrete = t
+		}
+		return held
+	}
+	held := w.storedValueOf(expr, t)
+	if held.from == nil && carriesHandle(t) {
+		untracked := untrackedHandle
+		held.from = &untracked
+	}
+	return held
+}
+
+// storedValueOf is [storeWalk.valueOf] for an expression of type t no call of reflect
+// makes.
+func (w *storeWalk) storedValueOf(expr ast.Expr, t types.Type) storedValue {
 	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam || !types.IsInterface(t) {
 		if node, carries := w.carrier(expr); carries {
 			return storedValue{concrete: t, from: &node}
@@ -869,6 +906,9 @@ func (w *storeWalk) arguments(call *ast.CallExpr, sig *types.Signature, callee t
 			continue
 		}
 		at, supplies := parameterAt(sig, i-shift)
+		if supplies && sig.Variadic() && at == last {
+			w.variadicHandles(sig.Params().At(last), arg)
+		}
 		if !supplies || (sig.Variadic() && at == last) {
 			continue
 		}

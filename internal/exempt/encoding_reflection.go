@@ -313,6 +313,9 @@ func (f *encodingFlow) solve() error {
 			return err
 		}
 	}
+	if err := f.keepHanded(); err != nil {
+		return err
+	}
 	if err := f.typeExecutions(); err != nil {
 		return err
 	}

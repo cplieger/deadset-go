@@ -1,0 +1,60 @@
+A command reads two fields of reflect metadata. It stores a value of its own type,
+which wraps a reflect.Type and encodes itself, in a reflect.StructField's Type
+field, and hands what that field holds to the JSON encoder inside an interface
+field, so the encoder calls the wrapper's MarshalJSON. It also boxes a struct
+field's name, a string and no reflect handle, and hands it to a dependency that
+asserts its own interface on reflect handles, so the described type keeps no method
+for that; reading its field list keeps its field.
+
+-- go.mod --
+module example.com/fields
+
+go 1.27.0
+
+require example.com/dep v0.0.0
+
+replace example.com/dep => ./dep
+-- main.go --
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+
+	"example.com/dep"
+)
+
+type wrapped struct{ reflect.Type }
+
+func (wrapped) MarshalJSON() ([]byte, error) { return []byte("1"), nil }
+
+type described struct{ X int }
+
+func (described) Count() int { return 1 }
+
+func main() {
+	sf := reflect.StructField{Type: wrapped{}}
+	box := struct{ Payload any }{Payload: sf.Type}
+	_, _ = json.Marshal(box)
+	var name any = reflect.TypeFor[described]().Field(0).Name
+	dep.LogName(name)
+}
+-- dep/go.mod --
+module example.com/dep
+
+go 1.27.0
+-- dep/dep.go --
+package dep
+
+import "reflect"
+
+type counter interface{ Count() int }
+
+// LogName prints a name, and the count of a reflect handle's zero value.
+func LogName(v any) {
+	if t, isType := v.(reflect.Type); isType {
+		println(reflect.Zero(t).Interface().(counter).Count())
+		return
+	}
+	println(v)
+}
