@@ -40,9 +40,11 @@ var (
 	readmeFixtureCount  = regexp.MustCompile(`(?is)answers all\s+([0-9]+) of the contract's conformance fixtures`)
 	docsPublishedCount  = regexp.MustCompile(`(?is)which publishes\s+([0-9]+) fixtures`)
 	docsPassCount       = regexp.MustCompile(`(?is)([0-9]+) of them pass,`)
-	docsPendingCount    = regexp.MustCompile(`(?is)([0-9]+) are pending, none is a gap`)
-	readmePassCount     = regexp.MustCompile(`(?is)Go rendering:\s+([0-9]+) pass and`)
-	readmePendingCount  = regexp.MustCompile(`(?is)pass and\s+([0-9]+) are pending`)
+	docsPendingCount    = regexp.MustCompile(`(?is)([0-9]+) are pending,`)
+	docsGapCount        = regexp.MustCompile(`(?is)([0-9]+) meets? a declared gap`)
+	readmePassCount     = regexp.MustCompile(`(?is)Go rendering:\s+([0-9]+) pass,`)
+	readmePendingCount  = regexp.MustCompile(`(?is)pass,\s+([0-9]+) are pending`)
+	readmeGapCount      = regexp.MustCompile(`(?is)([0-9]+) meets? a \[declared gap\]`)
 	docsSpecLink        = regexp.MustCompile(`github\.com/cplieger/deadset-spec/(?:blob|tree)/([^/)\s]+)/`)
 )
 
@@ -291,6 +293,7 @@ func TestTheDocumentedCorpusCountsAreTheOnesAnswered(t *testing.T) {
 			Fixtures int `json:"fixtures"`
 			Pass     int `json:"pass"`
 			Pending  int `json:"pending"`
+			Gap      int `json:"gap"`
 		} `json:"totals"`
 	}
 	path := filepath.Join("..", "..", conformanceResultsFile)
@@ -319,9 +322,11 @@ func TestTheDocumentedCorpusCountsAreTheOnesAnswered(t *testing.T) {
 		{"docs/conformance.md", conformance, "fixtures", docsFixtureCount, document.Totals.Fixtures},
 		{"docs/conformance.md", conformance, "passing fixtures", docsPassCount, document.Totals.Pass},
 		{"docs/conformance.md", conformance, "pending fixtures", docsPendingCount, document.Totals.Pending},
+		{"docs/conformance.md", conformance, "fixtures with a declared gap", docsGapCount, document.Totals.Gap},
 		{"README.md", string(readme), "fixtures", readmeFixtureCount, document.Totals.Fixtures},
 		{"README.md", string(readme), "passing fixtures", readmePassCount, document.Totals.Pass},
 		{"README.md", string(readme), "pending fixtures", readmePendingCount, document.Totals.Pending},
+		{"README.md", string(readme), "fixtures with a declared gap", readmeGapCount, document.Totals.Gap},
 	}
 	for _, c := range counts {
 		stated := matched(c.expression, c.text)

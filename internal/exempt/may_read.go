@@ -7,10 +7,9 @@ import (
 	"slices"
 	"sort"
 
-	"golang.org/x/tools/go/packages"
-
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
+	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
 // mayReadLimit is how much work each half of the may-read pass does over one
@@ -30,26 +29,31 @@ const mayReadLimit = 1 << 16
 // findings pass withholds a write-only finding about such a field after every other
 // decision ([Computed.MayRead]). The walk is a conservative reach rule, not a model
 // of either reader ([mayReadWalk.walk]).
-func mayRead(in *Program) ([]inventory.SymbolID, error) {
+func mayRead(in *Program) []inventory.SymbolID {
 	return mayReadWithin(in, mayReadLimit)
 }
 
-// mayReadWithin is [mayRead] under a limit of work.
-func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
-	s := &mayReadSeeds{seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
-	groups := [][]*packages.Package{in.Result.Packages}
-	for _, consumer := range in.Result.Referencing() {
-		groups = append(groups, consumer.Packages)
+// mayReadIn is [mayRead] where the detector table holds the encoding-reflection
+// class and the options leave it on, and nothing otherwise or for a program with
+// no loaded syntax.
+func mayReadIn(in *Program, detectors map[vocab.Exemption]Detector, disabled map[vocab.Exemption]bool) []inventory.SymbolID {
+	if _, carried := detectors[vocab.EncodingReflection]; !carried || disabled[vocab.EncodingReflection] || in.Facts == nil {
+		return nil
 	}
-	for _, pkgs := range groups { // each file once, under the variant the conversion sites come from
-		for p, file := range inventory.Sources(pkgs, in.Result.Fset) {
-			if !counted(in, file.Pos()) {
-				continue
-			}
-			s.info = p.TypesInfo
-			if ast.Inspect(file, s.visit); s.carries.over {
-				return everyField(in), nil
-			}
+	return mayRead(in)
+}
+
+// mayReadWithin is [mayRead] under a limit of work.
+func mayReadWithin(in *Program, limit int) []inventory.SymbolID {
+	s := &mayReadSeeds{seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
+	for p, file := range inventory.Sources(in.Facts.Program(), in.Resolve.Positions().Fset) { // each file once
+		if !counted(in, file.Pos()) {
+			continue
+		}
+		s.info = p.TypesInfo
+		ast.Inspect(file, s.visit)
+		if s.carries.over {
+			return everyField(in)
 		}
 	}
 	s.boxedInside(in.programConversions)
@@ -57,7 +61,7 @@ func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
 	w := &mayReadWalk{in: in, seen: make(map[types.Type]bool), found: make(map[inventory.SymbolID]bool), limit: limit}
 	for _, seed := range s.seeds {
 		if !w.walk(seed) {
-			return everyField(in), nil
+			return everyField(in)
 		}
 	}
 	found := make([]inventory.SymbolID, 0, len(w.found))
@@ -65,7 +69,7 @@ func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
 		found = append(found, id)
 	}
 	slices.Sort(found)
-	return found, nil
+	return found
 }
 
 // posRange is the syntax of one expression or function literal.
@@ -364,7 +368,8 @@ func (c *carrier) answer(t types.Type, depth int) (held bool, cycle int) {
 	if at, open := c.path[t]; open {
 		return false, at
 	}
-	if c.work++; c.over || c.work > c.limit {
+	c.work++
+	if c.over || c.work > c.limit {
 		c.over = true
 		return true, noCycle
 	}

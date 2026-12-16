@@ -18,10 +18,7 @@ func mayReadRefs(t *testing.T, limit int) (answered, fields []string) {
 	t.Helper()
 	in := inputOf(t, "may-read.txtar", Options{})
 	in.Mode = facts.Mode{Production: true}
-	found, err := mayReadWithin(in, limit)
-	if err != nil {
-		t.Fatalf("mayReadWithin(may-read.txtar, %d) error: %v", limit, err)
-	}
+	found := mayReadWithin(in, limit)
 	refOf := make(map[inventory.SymbolID]string, len(in.Symbols))
 	for i := range in.Symbols {
 		refOf[in.Symbols[i].ID] = in.Symbols[i].Ref

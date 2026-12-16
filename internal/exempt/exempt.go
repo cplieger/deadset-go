@@ -386,14 +386,7 @@ func Compute(in *Program, detectors map[vocab.Exemption]Detector) (Computed, err
 	for _, set := range [][]Exemption{found, evidence, filled} {
 		slices.SortStableFunc(set, byEvidence)
 	}
-	var unseen []inventory.SymbolID
-	if _, carried := detectors[vocab.EncodingReflection]; carried && !disabled[vocab.EncodingReflection] {
-		var err error
-		if unseen, err = mayRead(in); err != nil {
-			return Computed{}, fmt.Errorf("exempt: %s: %w", vocab.EncodingReflection, err)
-		}
-	}
-	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries(), MayRead: unseen}, nil
+	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries(), MayRead: mayReadIn(in, detectors, disabled)}, nil
 }
 
 // recordSet is which part of [Computed] one record of a class goes to, if any.

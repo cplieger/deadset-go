@@ -3,5 +3,12 @@
   "product": {
     "name": "deadset-go"
   },
-  "gaps": []
+  "gaps": [
+    {
+      "fixture": "encoding-reflection-through-program-values",
+      "symbol": "ClosedID",
+      "capability": "DS1301",
+      "reason": "Withheld at possible rather than reported: a value a function literal returns as an interface may reach whatever the literal's caller hands it to, an encoder among them, so a write-only finding about a field of its type is withheld at the confidence possible; see docs/encoding-reflection.md. The corpus states that such a value reaches nothing."
+    }
+  ]
 }

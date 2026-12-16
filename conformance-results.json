@@ -8,8 +8,8 @@
   "result": "pass",
   "totals": {
     "fixtures": 272,
-    "pass": 270,
-    "gap": 0,
+    "pass": 269,
+    "gap": 1,
     "fail": 0,
     "pending": 2
   },
@@ -3677,7 +3677,7 @@
     },
     {
       "fixture": "encoding-reflection-through-program-values",
-      "result": "pass",
+      "result": "gap",
       "expectations": [
         {
           "symbol": "AckID",
@@ -3691,17 +3691,12 @@
         },
         {
           "symbol": "ClosedID",
-          "result": "pass",
+          "result": "gap",
+          "capability": "DS1301",
           "actual": {
-            "report": "DS1301",
-            "symbol_kind": "field",
-            "confidence": "certain",
-            "reachability_class": "certain"
+            "report": "none"
           },
-          "suppression": {
-            "suppressed": true,
-            "stale": false
-          }
+          "message": "want DS1301 as the finding at target/main.go:64, got none"
         },
         {
           "symbol": "FlexUnmarshal",
