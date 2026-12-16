@@ -10,8 +10,9 @@ import (
 )
 
 // mayReadRefs runs the may-read walk over the may-read fixture under a production
-// mode and a limit of work, and returns the references of the fields it answers.
-func mayReadRefs(t *testing.T, limit int) []string {
+// mode and a limit of work, and returns the references of the fields it answers and
+// of every field of the fixture.
+func mayReadRefs(t *testing.T, limit int) (answered, fields []string) {
 	t.Helper()
 	in := inputOf(t, "may-read.txtar", Options{})
 	in.Mode = facts.Mode{Production: true}
@@ -23,12 +24,17 @@ func mayReadRefs(t *testing.T, limit int) []string {
 	for i := range in.Symbols {
 		refOf[in.Symbols[i].ID] = in.Symbols[i].Ref
 	}
-	refs := make([]string, 0, len(found))
 	for _, id := range found {
-		refs = append(refs, refOf[id])
+		answered = append(answered, refOf[id])
 	}
-	slices.Sort(refs)
-	return refs
+	for i := range in.Symbols {
+		if in.Symbols[i].Kind == inventory.KindField {
+			fields = append(fields, in.Symbols[i].Ref)
+		}
+	}
+	slices.Sort(answered)
+	slices.Sort(fields)
+	return answered, fields
 }
 
 // A field a deep reader or the reader of an unfollowed result may read is answered:
@@ -38,13 +44,16 @@ func mayReadRefs(t *testing.T, limit int) []string {
 // compares, is not.
 func TestMayReadAnswersWhatAReaderTheGraphCannotSeeMayRead(t *testing.T) {
 	t.Parallel()
-	got := mayReadRefs(t, mayReadLimit)
+	got, _ := mayReadRefs(t, mayReadLimit)
 	for _, test := range []struct {
 		how      string
 		typeName string
 		want     []string
 	}{
-		{how: "a DeepEqual operand through an alias", typeName: "pair", want: qualify("example.com/deep", "pair", "a", "b")},
+		{how: "a DeepEqual operand", typeName: "pair", want: qualify("example.com/deep", "pair", "a", "b")},
+		{how: "a DeepEqual operand through an alias", typeName: "viaAlias", want: qualify("example.com/deep", "viaAlias", "d")},
+		{how: "the first result of a call handed whole to DeepEqual", typeName: "left", want: qualify("example.com/deep", "left", "l")},
+		{how: "the second result of a call handed whole to DeepEqual", typeName: "right", want: qualify("example.com/deep", "right", "r")},
 		{how: "a field of a DeepEqual operand's field", typeName: "inner", want: qualify("example.com/deep", "inner", "c")},
 		{how: "a DeepEqual operand converted to any", typeName: "boxedPair", want: qualify("example.com/deep", "boxedPair", "x", "x.v", "y", "y.v")},
 		{how: "a recursive DeepEqual operand", typeName: "self", want: qualify("example.com/deep", "self", "next", "seen")},
@@ -68,12 +77,21 @@ func TestMayReadAnswersWhatAReaderTheGraphCannotSeeMayRead(t *testing.T) {
 	}
 }
 
-// Past its limit of work the walk answers every field of the program, one nothing
+// Past its limit of work the pass answers every field of the program, one nothing
 // may read included.
 func TestMayReadAnswersEveryFieldPastItsLimit(t *testing.T) {
 	t.Parallel()
-	got := mayReadRefs(t, 1)
-	if want := qualify("example.com/deep", "Unsent", "Spare"); !slices.Equal(membersOf(got, "Unsent"), want) {
-		t.Errorf("mayReadWithin(may-read.txtar, 1) answered %v, want every field, %v among them", got, want)
+	got, fields := mayReadRefs(t, 1)
+	if !slices.Equal(got, fields) || !slices.Contains(got, qualify("example.com/deep", "Unsent", "Spare")[0]) {
+		t.Errorf("mayReadWithin(may-read.txtar, 1) answered\n%v\nwant every field\n%v", got, fields)
+	}
+}
+
+// A limit the walk needs only part of answers exactly what no limit answers.
+func TestMayReadAnswersTheSameWithinItsLimit(t *testing.T) {
+	t.Parallel()
+	want, _ := mayReadRefs(t, mayReadLimit)
+	if got, _ := mayReadRefs(t, 1<<10); !slices.Equal(got, want) {
+		t.Errorf("mayReadWithin(may-read.txtar, 1<<10) answered\n%v\nwant\n%v", got, want)
 	}
 }

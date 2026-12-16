@@ -414,7 +414,8 @@ var Emitters = map[vocab.Code]Emitter{
 }
 
 // Result is what one findings pass produced: the findings in the canonical order,
-// the findings the configured minimum confidence alone withheld, the evaluation of
+// the findings the configured minimum confidence withheld and those the may-read
+// projection withheld at possible ([pass.withholdMayRead]), the evaluation of
 // every declared edge side this analyzer enumerated, the stale suppressions and the
 // two suppression counts, which the ledger ([pass.decide]) answers.
 type Result struct {
@@ -508,6 +509,9 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
 	in.mint(&result)
+	// Last, so withholding only removes findings: every decision above, the edge
+	// evaluation and the component numbering included, is the one it would be
+	// without it.
 	in.withholdMayRead(&result)
 	return result, nil
 }

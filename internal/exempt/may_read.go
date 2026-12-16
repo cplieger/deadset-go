@@ -7,12 +7,16 @@ import (
 	"slices"
 	"sort"
 
+	"golang.org/x/tools/go/packages"
+
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
 )
 
-// mayReadLimit is how much work the may-read walk does over one configuration, in
-// types and edges queued, before it stops and answers every field of the program.
+// mayReadLimit is how much work each half of the may-read pass does over one
+// configuration, in types visited and edges queued, before it stops and answers
+// every field of the program: finding which results hold interface values, and the
+// walk from the seeds.
 const mayReadLimit = 1 << 16
 
 // mayRead is every field a reader the reference graph does not see may read: each
@@ -23,29 +27,36 @@ const mayReadLimit = 1 << 16
 // caller, so the value may reach any reader the caller hands it to. Only a site the
 // run's mode counts starts the walk ([holdsInMode]). It retains nothing: the
 // findings pass withholds a write-only finding about such a field after every other
-// decision ([Computed.MayRead]).
+// decision ([Computed.MayRead]). The walk is a conservative reach rule, not a model
+// of either reader: it stops at an interface or a type parameter.
 func mayRead(in *Program) ([]inventory.SymbolID, error) {
 	return mayReadWithin(in, mayReadLimit)
 }
 
 // mayReadWithin is [mayRead] under a limit of work.
 func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
-	s := &mayReadSeeds{}
-	for _, p := range in.Facts.Program() {
-		for _, file := range in.Facts.Files(p) {
+	s := &mayReadSeeds{named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
+	groups := [][]*packages.Package{in.Result.Packages}
+	for _, consumer := range in.Result.Referencing() {
+		groups = append(groups, consumer.Packages)
+	}
+	for _, pkgs := range groups { // each file once, under the variant the conversion sites come from
+		for p, file := range inventory.Sources(pkgs, in.Result.Fset) {
 			s.info = p.TypesInfo
 			ast.Inspect(file, s.visit)
 		}
+	}
+	if s.carries.over {
+		return everyField(in), nil
 	}
 	s.boxedInside(in.programConversions)
 
 	w := &mayReadWalk{in: in, seen: make(map[types.Type]bool), found: make(map[inventory.SymbolID]bool), limit: limit}
 	for _, seed := range s.seeds {
-		counted, err := w.counted(seed.at)
-		if err != nil {
-			return nil, err
+		if w.seen[types.Unalias(seed.t)] {
+			continue
 		}
-		if counted && !w.walk(seed.t) {
+		if w.counted(seed.at) && !w.walk(seed.t) {
 			return everyField(in), nil
 		}
 	}
@@ -68,14 +79,17 @@ type posRange struct{ from, to token.Pos }
 
 // mayReadSeeds collects the walk's starting types in one pass over the syntax.
 type mayReadSeeds struct {
-	info   *types.Info
-	seeds  []mayReadSeed
-	ranges []posRange // the function literals and the named-result values whose boxed values are seeds
+	info    *types.Info
+	seeds   []mayReadSeed
+	ranges  []posRange            // the function literals and the named-result values whose boxed values are seeds
+	named   map[types.Object]bool // the named results that hold interface values
+	carries carrier
 }
 
 // visit records the seeds one node starts: the operands of a DeepEqual call, the
 // syntax of a function literal whose result holds interface values, and the values
-// a function assigns to such a named result.
+// a function assigns to such a named result. A function's named results are met
+// before its body, deferred literals included.
 func (s *mayReadSeeds) visit(n ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.CallExpr:
@@ -85,12 +99,14 @@ func (s *mayReadSeeds) visit(n ast.Node) bool {
 			}
 		}
 	case *ast.FuncLit:
-		if sig, _ := s.info.TypeOf(n).(*types.Signature); resultHoldsInterface(sig) {
+		if sig, _ := s.info.TypeOf(n).(*types.Signature); s.resultHoldsInterface(sig) {
 			s.ranges = append(s.ranges, posRange{from: n.Pos(), to: n.End()})
 		}
-		s.namedResults(n.Type, n.Body)
+		s.namedResults(n.Type)
 	case *ast.FuncDecl:
-		s.namedResults(n.Type, n.Body)
+		s.namedResults(n.Type)
+	case *ast.AssignStmt:
+		s.assigned(n)
 	}
 	return true
 }
@@ -135,46 +151,38 @@ func (s *mayReadSeeds) boxedType(e ast.Expr) types.Type {
 	return s.info.TypeOf(e)
 }
 
-// namedResults records, for every assignment to a named result that holds interface
-// values anywhere in a function's syntax, deferred literals included, the type of
-// the value assigned and the syntax of the expression, whose boxed values are seeds
-// too; a bare return returns those values.
-func (s *mayReadSeeds) namedResults(t *ast.FuncType, body *ast.BlockStmt) {
-	if t == nil || t.Results == nil || body == nil {
+// namedResults records a function's named results that hold interface values.
+func (s *mayReadSeeds) namedResults(t *ast.FuncType) {
+	if t == nil || t.Results == nil {
 		return
 	}
-	named := make(map[types.Object]bool)
 	for _, field := range t.Results.List {
 		for _, name := range field.Names {
-			if obj := s.info.Defs[name]; obj != nil && carriesInterface(obj.Type()) {
-				named[obj] = true
+			if obj := s.info.Defs[name]; obj != nil && s.carries.interfaces(obj.Type()) {
+				s.named[obj] = true
 			}
 		}
 	}
-	if len(named) == 0 {
-		return
+}
+
+// assigned records, for an assignment to a named result that holds interface
+// values, the type of the value assigned and the syntax of the expression, whose
+// boxed values are seeds too; a bare return returns those values.
+func (s *mayReadSeeds) assigned(assign *ast.AssignStmt) {
+	for i, lhs := range assign.Lhs {
+		id, isIdent := ast.Unparen(lhs).(*ast.Ident)
+		if !isIdent || !s.named[s.info.Uses[id]] {
+			continue
+		}
+		rhs, slot := assign.Rhs[0], s.info.TypeOf(assign.Rhs[0])
+		if len(assign.Rhs) == len(assign.Lhs) {
+			rhs, slot = assign.Rhs[i], s.boxedType(assign.Rhs[i])
+		} else if tuple, isTuple := slot.(*types.Tuple); isTuple && i < tuple.Len() {
+			slot = tuple.At(i).Type()
+		}
+		s.add(slot, rhs.Pos())
+		s.ranges = append(s.ranges, posRange{from: rhs.Pos(), to: rhs.End()})
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		assign, isAssign := n.(*ast.AssignStmt)
-		if !isAssign {
-			return true
-		}
-		for i, lhs := range assign.Lhs {
-			id, isIdent := ast.Unparen(lhs).(*ast.Ident)
-			if !isIdent || !named[s.info.Uses[id]] {
-				continue
-			}
-			rhs, slot := assign.Rhs[0], s.info.TypeOf(assign.Rhs[0])
-			if len(assign.Rhs) == len(assign.Lhs) {
-				rhs, slot = assign.Rhs[i], s.boxedType(assign.Rhs[i])
-			} else if tuple, isTuple := slot.(*types.Tuple); isTuple && i < tuple.Len() {
-				slot = tuple.At(i).Type()
-			}
-			s.add(slot, rhs.Pos())
-			s.ranges = append(s.ranges, posRange{from: rhs.Pos(), to: rhs.End()})
-		}
-		return true
-	})
 }
 
 // boxedInside records as a seed the concrete type of every conversion site inside a
@@ -217,20 +225,17 @@ type mayReadWalk struct {
 	limit int
 }
 
-// counted reports whether the run's mode counts a site, which is what lets the site
-// start the walk.
-func (w *mayReadWalk) counted(at token.Pos) (bool, error) {
-	if _, _, err := w.in.Resolve.Site(at); err != nil {
-		return false, err
-	}
+// counted reports whether the run's mode counts a site, from its file and build,
+// which is what lets the site start the walk.
+func (w *mayReadWalk) counted(at token.Pos) bool {
 	site := Exemption{File: w.in.Resolve.File(at), Build: w.in.Resolve.Build(at)}
-	return holdsInMode(&site, w.in.Mode), nil
+	return holdsInMode(&site, w.in.Mode)
 }
 
 // walk records every field reachable from one type: every field of a struct, at any
 // depth through fields, pointers, arrays, slices and map keys and values. An
-// interface or a type parameter stops it, as do channels and functions, which a deep
-// reader compares by identity. It reports false once the work passes the limit.
+// interface, a type parameter, a channel and a function stop it. It reports false
+// once the work, charged before a type's edges are listed, passes the limit.
 func (w *mayReadWalk) walk(t types.Type) bool {
 	queue := []types.Type{t}
 	for len(queue) > 0 {
@@ -240,10 +245,10 @@ func (w *mayReadWalk) walk(t types.Type) bool {
 			continue
 		}
 		w.seen[one] = true
-		next := heldTypes(one)
-		if w.work += 1 + len(next); w.work > w.limit {
+		if w.work += 1 + heldCount(one); w.work > w.limit {
 			return false
 		}
+		next := heldTypes(one)
 		if st, isStruct := one.Underlying().(*types.Struct); isStruct {
 			for field := range st.Fields() {
 				if id, held := w.in.Resolve.Object(field.Origin()); held {
@@ -279,6 +284,20 @@ func heldTypes(t types.Type) []types.Type {
 	}
 }
 
+// heldCount is how many types [heldTypes] lists for t.
+func heldCount(t types.Type) int {
+	switch u := t.Underlying().(type) {
+	case *types.Struct:
+		return u.NumFields()
+	case *types.Pointer, *types.Array, *types.Slice:
+		return 1
+	case *types.Map:
+		return 2
+	default:
+		return 0
+	}
+}
+
 // everyField is every field of the program, which is what the walk answers once its
 // work passes the limit.
 func everyField(in *Program) []inventory.SymbolID {
@@ -293,48 +312,93 @@ func everyField(in *Program) []inventory.SymbolID {
 }
 
 // resultHoldsInterface reports whether a signature has a result that holds
-// interface values ([carriesInterface]).
-func resultHoldsInterface(sig *types.Signature) bool {
+// interface values ([carrier.interfaces]).
+func (s *mayReadSeeds) resultHoldsInterface(sig *types.Signature) bool {
 	if sig == nil {
 		return false
 	}
 	for v := range sig.Results().Variables() {
-		if carriesInterface(v.Type()) {
+		if s.carries.interfaces(v.Type()) {
 			return true
 		}
 	}
 	return false
 }
 
-// carriesInterface reports whether a value of type t holds interface values: t is an
+// carrier answers which types hold interface values, each answer kept for the
+// configuration, under a limit of work it shares across every question.
+type carrier struct {
+	memo  map[types.Type]bool // keyed by the type value itself, like [mayReadWalk.seen]
+	path  map[types.Type]int  // the types being answered, by depth, which a cycle meets again
+	work  int
+	limit int
+	over  bool // the work passed the limit: the pass answers every field
+}
+
+// interfaces reports whether a value of type t holds interface values: t is an
 // interface or a type parameter, or a pointer, array, slice, channel or map whose
 // element or key, at any depth, is one. A struct's fields are stores the graph
-// follows wherever the struct goes, so a struct carries none.
-func carriesInterface(t types.Type) bool {
-	seen := make(map[types.Type]bool)
-	queue := []types.Type{t}
-	for len(queue) > 0 {
-		one := types.Unalias(queue[len(queue)-1])
-		queue = queue[:len(queue)-1]
-		if seen[one] {
-			continue
-		}
-		seen[one] = true
-		if types.IsInterface(one) {
-			return true
-		}
-		switch u := one.Underlying().(type) {
-		case *types.Pointer:
-			queue = append(queue, u.Elem())
-		case *types.Array:
-			queue = append(queue, u.Elem())
-		case *types.Slice:
-			queue = append(queue, u.Elem())
-		case *types.Chan:
-			queue = append(queue, u.Elem())
-		case *types.Map:
-			queue = append(queue, u.Key(), u.Elem())
-		}
+// follows wherever the struct goes, so a struct carries none. Past the limit it
+// answers true and marks the pass over.
+func (c *carrier) interfaces(t types.Type) bool {
+	if c.path == nil {
+		c.path = make(map[types.Type]int)
 	}
-	return false
+	held, _ := c.answer(t, 0)
+	return held
+}
+
+// noCycle is the depth [carrier.answer] reports for an answer no type still being
+// answered took part in.
+const noCycle = int(^uint(0) >> 1)
+
+// answer is [carrier.interfaces] for one type at a depth of the question, and the
+// least depth of a type still being answered that a false answer met again. A
+// false answer is kept only once every type it met is answered, since one met on
+// the way may still turn true.
+func (c *carrier) answer(t types.Type, depth int) (held bool, cycle int) {
+	t = types.Unalias(t)
+	if held, known := c.memo[t]; known {
+		return held, noCycle
+	}
+	if at, open := c.path[t]; open {
+		return false, at
+	}
+	if c.work++; c.over || c.work > c.limit {
+		c.over = true
+		return true, noCycle
+	}
+	if types.IsInterface(t) {
+		c.memo[t] = true
+		return true, noCycle
+	}
+	var next []types.Type
+	switch u := t.Underlying().(type) {
+	case *types.Pointer:
+		next = []types.Type{u.Elem()}
+	case *types.Array:
+		next = []types.Type{u.Elem()}
+	case *types.Slice:
+		next = []types.Type{u.Elem()}
+	case *types.Chan:
+		next = []types.Type{u.Elem()}
+	case *types.Map:
+		next = []types.Type{u.Key(), u.Elem()}
+	}
+	c.path[t] = depth
+	defer delete(c.path, t)
+	cycle = noCycle
+	for _, one := range next {
+		h, low := c.answer(one, depth+1)
+		if h {
+			c.memo[t] = true
+			return true, noCycle
+		}
+		cycle = min(cycle, low)
+	}
+	if cycle >= depth {
+		c.memo[t] = false
+		return false, noCycle
+	}
+	return false, cycle
 }

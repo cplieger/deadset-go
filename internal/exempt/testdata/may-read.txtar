@@ -1,5 +1,5 @@
 A package whose fields only a deep reader or an encoder at the far end of an
-unfollowed result reads: values handed to reflect.DeepEqual, values boxed inside
+unfollowed result reads: values handed to reflect.DeepEqual, through an alias or as the results of one call, values boxed inside
 function literals that return an interface (a map of handlers, a literal bound to a
 variable, a value held in a local first), and values given to a named result,
 assigned in a deferred literal, returned bare or assigned from a call of two
@@ -18,7 +18,7 @@ import (
 	"reflect"
 )
 
-// pair reaches reflect.DeepEqual as itself, through an alias and nested.
+// pair reaches reflect.DeepEqual as itself and nested.
 type pair struct {
 	a []int
 	b inner
@@ -26,7 +26,17 @@ type pair struct {
 
 type inner struct{ c string }
 
-type alias = pair
+// viaAlias reaches reflect.DeepEqual only through an alias.
+type viaAlias struct{ d int }
+
+type alias = viaAlias
+
+// left and right reach reflect.DeepEqual only as the two results of one call.
+type left struct{ l int }
+
+type right struct{ r int }
+
+func both() (left, right) { return left{l: 1}, right{r: 2} }
 
 // boxedPair reaches reflect.DeepEqual through an explicit conversion to any, with
 // two equally spelled anonymous struct types.
@@ -45,13 +55,14 @@ func load(n int) pair { return pair{a: []int{n}, b: inner{c: "x"}} }
 
 // Equal compares what load and a literal build.
 func Equal() bool {
-	var a alias = load(1)
+	var a alias = viaAlias{d: 1}
 	b := boxedPair{}
 	b.x.v, b.y.v = 1, 2
 	s := self{}
 	s.next = &s
 	s.seen = map[string]self{}
-	return reflect.DeepEqual(a, load(2)) && reflect.DeepEqual(any(b), nil) && reflect.DeepEqual(s, s)
+	return reflect.DeepEqual(load(1), load(2)) && reflect.DeepEqual(a, nil) && reflect.DeepEqual(both()) &&
+		reflect.DeepEqual(any(b), nil) && reflect.DeepEqual(s, s)
 }
 
 // answer reaches the encoder through a handler's any result.

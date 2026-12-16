@@ -75,7 +75,7 @@ func TestReportOfWithholdsAWriteOnlyFieldAReaderTheGraphCannotSeeMayRead(t *test
 	if spare := "go://example.com/mayread#spare.unread"; !reported[spare] {
 		t.Errorf("reportOf(may-read archive) reports no %s %s, want it reported: nothing may read it", vocab.WriteOnlySymbol, spare)
 	}
-	if got := envelope.Totals.Withheld.Possible; got < 3 {
-		t.Errorf("reportOf(may-read archive) withholds %d findings at possible, want at least the 3 a reader may read", got)
+	if got := envelope.Totals.Withheld.Possible; got != 3 {
+		t.Errorf("reportOf(may-read archive) withholds %d findings at possible, want the 3 a reader may read", got)
 	}
 }
