@@ -1,0 +1,42 @@
+A command stores in one interface field a generic instance a function literal
+returns and one a function of another package returns, whose type arguments are
+struct types spelled alike with fields of different packages.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"encoding/json"
+
+	"example.com/sg/p"
+)
+
+func main() {
+	var h struct{ V any }
+	h.V = func() any { return p.Box[struct {
+		V any
+		x int
+	}]{} }()
+	h.V = p.Make()
+	_, _ = json.Marshal(h)
+}
+-- p/p.go --
+package p
+
+type Box[T any] struct{ Item T }
+
+type row struct{ ID int }
+
+func Make() any {
+	var b Box[struct {
+		V any
+		x int
+	}]
+	b.Item.V = row{ID: 1}
+	b.Item.x = 1
+	return b
+}

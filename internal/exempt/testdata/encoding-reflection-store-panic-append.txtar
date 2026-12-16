@@ -1,0 +1,18 @@
+A command panics with a slice of interface values append builds and encodes what
+recover returns.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+
+func main() {
+	defer func() { _, _ = json.Marshal(recover()) }()
+	panic(append([]any(nil), row{ID: 1}))
+}

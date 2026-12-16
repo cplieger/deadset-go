@@ -1,0 +1,30 @@
+A command calls a function through an assertion of an interface value, so the
+stores see no caller, and the function assigns its interface parameter on one path
+and asserts an interface on it through reflection.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+func inspect(v any) {
+	if v == nil {
+		v = struct{}{}
+	}
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(v))
+	println(ok)
+}
+
+func main() {
+	var f any = inspect
+	f.(func(any))(live{})
+}

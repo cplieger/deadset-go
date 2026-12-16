@@ -1,0 +1,26 @@
+A command compares two values of a struct with unexported, untagged fields with
+reflect.DeepEqual, which reads every field.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+)
+
+type holdings struct {
+	sessions []int
+	keys     []string
+}
+
+func same(x, y holdings) bool { return reflect.DeepEqual(x, y) }
+
+func main() {
+	fmt.Println(same(holdings{sessions: []int{1}, keys: nil}, holdings{sessions: []int{len(os.Args)}}))
+}

@@ -15,11 +15,14 @@ type destinationRow struct {
 	// executions are a template engine's methods that execute a template.
 	executions map[string]bool
 	// finders are the methods by which a program finds a method of a value through
-	// reflection, and fieldsOnly the one function that reads fields and reaches no
-	// method whatever the program finds.
+	// reflection, and fieldsOnly the one function that compares two values field by
+	// field, which reads every field, exported or not, and reaches no method whatever
+	// the program finds.
 	finders map[string]bool
 	// walkers are the methods and the function by which a program walks a type's
-	// fields by position, which reads every field.
+	// fields by position, compares two values field by field, or tells whether a
+	// value is zero or a value or a type comparable: each depends on every field, so
+	// each keeps the type's layout, every field whether or not the program writes it.
 	walkers map[string]bool
 	// prints are the functions formatting their operands, each with where it
 	// carries its format string and its operands.
@@ -104,8 +107,11 @@ var destinations = map[string]destinationRow{
 		methods: reachExportedMethods,
 		// Methods and Fields are the iterators of reflect.Value and reflect.Type
 		// (go1.26, #66631), which reach what Method and Field reach.
-		finders:    map[string]bool{"Method": true, "MethodByName": true, "Methods": true, "NumMethod": true},
-		walkers:    map[string]bool{"Field": true, "FieldByIndex": true, "Fields": true, "NumField": true, "VisibleFields": true},
+		finders: map[string]bool{"Method": true, "MethodByName": true, "Methods": true, "NumMethod": true},
+		walkers: map[string]bool{
+			"Comparable": true, "Equal": true, "Field": true, "FieldByIndex": true, "Fields": true, "IsZero": true,
+			"NumField": true, "VisibleFields": true,
+		},
 		fieldsOnly: "DeepEqual",
 	},
 	"database/sql": {scanners: map[string]bool{"Rows": true, "Row": true}},
@@ -251,8 +257,8 @@ func (f *encodingFlow) encodingDestination(fn *types.Func) (destination, bool) {
 	case !named:
 		return destination{}, false
 	case row.finders != nil:
-		reflected := reach{fields: true}
-		if fn.Name() != row.fieldsOnly {
+		reflected := reach{fields: true, every: fn.Name() == row.fieldsOnly}
+		if !reflected.every {
 			reflected.layout = f.walksFields
 			if f.findsMethods {
 				reflected.methods = row.methods

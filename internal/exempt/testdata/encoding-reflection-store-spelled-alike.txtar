@@ -1,0 +1,36 @@
+A command encodes what a function variable returns: a declared function's anonymous
+struct, or on one path a function literal's struct spelled the same and declared
+apart. Both types' fields are encoded.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type wire struct{ Body struct{ ID string } }
+type alternate struct{ Body struct{ ID string } }
+
+func payload() any {
+	var v wire
+	v.Body.ID = "live"
+	return v.Body
+}
+
+func main() {
+	f := payload
+	if len(os.Args) > 1 {
+		f = func() any {
+			var v alternate
+			v.Body.ID = "alternate"
+			return v.Body
+		}
+	}
+	_, _ = json.Marshal(f())
+}

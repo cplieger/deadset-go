@@ -168,7 +168,7 @@ type declarationReader struct {
 func (r *declarationReader) visit(n ast.Node, stack []ast.Node) bool {
 	f := r.flow
 	inLiteral := slices.ContainsFunc(stack, isFuncLit)
-	r.store.visit(n, inLiteral)
+	r.store.visit(n, stack)
 	f.graph.writes.read(f.edge.sites, r.info, n, r.test)
 	switch n := n.(type) {
 	case *ast.CallExpr:

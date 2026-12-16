@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/cplieger/deadset-go/v2/internal/facts"
-	"github.com/cplieger/deadset-go/v2/internal/resolve"
 )
 
 // The names of the reflection package a field walk is read through.
@@ -337,7 +336,8 @@ func (f *encodingFlow) keepEveryMethod(reached []*types.Named, site *evidence, d
 // closed over every field, element, map key and value, and at an interface-typed
 // field or operand every type the program stores there ([storedTypes]); a type
 // parameter stands for each type argument it is instantiated with. Where the
-// stores do not cover a position, every defined type of the program is reachable,
+// stores do not cover a position, or it may hold a value they do not follow
+// ([openNode]), every defined type of the program is reachable,
 // and so it is from an operand of a type parameter's type, because the stores do
 // not record every argument a caller passes for it. An exact origin reaches its own
 // type, and nothing where that is an interface.
@@ -354,17 +354,7 @@ func (f *encodingFlow) reflectReach(origins []reflectOrigin) []*types.Named {
 			r.queue = append(r.queue, reachItem{t: o.t})
 			continue
 		}
-		if _, isParam := types.Unalias(o.t).(*types.TypeParam); isParam {
-			r.everyType()
-			continue
-		}
-		held := f.graph.stored.value(o.info, o.fn, o.expr)
-		if held == nil {
-			r.everyType()
-		}
-		for _, t := range held {
-			r.queue = append(r.queue, reachItem{t: t})
-		}
+		r.interfaceOrigin(o)
 	}
 	r.walk()
 	return r.found
@@ -386,6 +376,23 @@ type reachItem struct {
 	covered bool
 }
 
+// interfaceOrigin queues what an operand of an interface type may hold: every type
+// for one of a type parameter's type or one the stores leave open or know nothing
+// of, and the types they store.
+func (r *reachWalk) interfaceOrigin(o reflectOrigin) {
+	if _, isParam := types.Unalias(o.t).(*types.TypeParam); isParam {
+		r.everyType()
+		return
+	}
+	held := r.f.graph.stored.valueSet(o.info, o.fn, o.expr)
+	if held.types == nil || held.open {
+		r.everyType()
+	}
+	for _, t := range held.types {
+		r.queue = append(r.queue, reachItem{t: t})
+	}
+}
+
 // everyType adds every defined type of the program to the walk, once.
 func (r *reachWalk) everyType() {
 	if r.every {
@@ -402,7 +409,7 @@ func (r *reachWalk) walk() {
 		item := r.queue[0]
 		r.queue = r.queue[1:]
 		t := types.Unalias(item.t)
-		key := resolve.Spell(t, nil)
+		key := r.f.edge.sites.identity(t)
 		if item.covered {
 			key += "\x00covered"
 		}
@@ -442,12 +449,13 @@ func (r *reachWalk) step(t types.Type, covered bool) {
 }
 
 // fields adds the type of every field of a reached struct, and for a field holding
-// an interface the types its store set gives, which cover the interface below it.
+// an interface the types its store set gives, which cover the interface below it
+// unless the field may hold a value the stores do not follow.
 func (r *reachWalk) fields(st *types.Struct) {
 	for field := range st.Fields() {
 		fieldCovered := false
 		if holdsInterface(field.Type()) {
-			fieldCovered = true
+			fieldCovered = !r.f.graph.stored.fieldOpen(field)
 			for _, stored := range r.f.graph.stored.of(field) {
 				r.queue = append(r.queue, reachItem{t: stored})
 			}

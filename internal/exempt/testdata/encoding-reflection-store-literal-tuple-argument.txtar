@@ -1,0 +1,19 @@
+A command calls a function literal where it is written with a call of two results
+and encodes its first parameter.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+
+func pair() (any, int) { return row{ID: 1}, 0 }
+
+func main() {
+	func(v any, _ int) { _, _ = json.Marshal(v) }(pair())
+}

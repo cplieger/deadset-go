@@ -1,0 +1,23 @@
+A command encodes a function value one function returns, which is no call of it,
+and what a function literal called where it is written returns. The first literal's
+struct reaches no encoder.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID string }
+
+func wrap() any {
+	return func() any { return row{ID: "z"} }
+}
+
+func main() {
+	_, _ = json.Marshal(wrap())
+	_, _ = json.Marshal(func() any { return 0 }())
+}

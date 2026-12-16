@@ -1,0 +1,26 @@
+A command encodes, through a function an encoder factory returns, what an interface
+method returns, whose one implementation returns a struct.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID string }
+type producer interface{ make() any }
+type impl struct{}
+
+func (impl) make() any { return row{ID: "live"} }
+
+func encoder() func(any) {
+	return func(v any) { _, _ = json.Marshal(v) }
+}
+
+func main() {
+	var p producer = impl{}
+	encoder()(p.make())
+}

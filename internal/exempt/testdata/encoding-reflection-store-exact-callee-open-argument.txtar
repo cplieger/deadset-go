@@ -1,0 +1,25 @@
+A command calls a declared function through a variable that holds only it, with a
+value received from a channel, and encodes what it returns.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID string }
+
+func build() any { return row{ID: "live"} }
+
+func pass(v any) any { return v }
+
+func main() {
+	ch := make(chan any, 1)
+	source := build
+	ch <- source()
+	f := pass
+	_, _ = json.Marshal(f(<-ch))
+}

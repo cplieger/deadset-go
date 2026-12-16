@@ -1,0 +1,32 @@
+A command asserts an interface through reflection on a variable that holds one
+value it stores and, on one path, one it receives from a channel. What the channel
+carries the stores do not follow, so the method stays.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"os"
+	"reflect"
+)
+
+type marker interface{ mark() }
+type live struct{}
+type other struct{}
+
+func (live) mark() {}
+
+func main() {
+	ch := make(chan any, 1)
+	ch <- live{}
+	var v any = other{}
+	if len(os.Args) > 1 {
+		v = <-ch
+	}
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(v))
+	println(ok)
+}

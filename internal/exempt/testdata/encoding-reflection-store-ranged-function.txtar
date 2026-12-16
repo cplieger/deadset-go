@@ -1,0 +1,22 @@
+A command assigns a function variable by ranging over a table of functions and
+encodes what a call through it returns.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID string }
+
+func build() any { return row{ID: "live"} }
+
+func main() {
+	var f func() any
+	for _, f = range []func() any{build} {
+	}
+	_, _ = json.Marshal(f())
+}

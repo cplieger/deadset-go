@@ -1,0 +1,30 @@
+A command encodes what a call through a function variable returns, which a method
+with a pointer receiver writes.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+
+func build() any { return row{ID: 1} }
+
+func emit(v any) {
+	b, _ := json.Marshal(v)
+	println(string(b))
+}
+
+type F func() any
+
+func (f *F) set() { *f = build }
+
+func main() {
+	var f F
+	f.set()
+	emit(f())
+}

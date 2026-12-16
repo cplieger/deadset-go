@@ -1,0 +1,52 @@
+A command encodes a struct holding a field of a struct type with no name stored
+directly and, on other paths, ones spelled the same that function values return,
+beside a pointer to a type that encodes itself through a pointer receiver.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type row struct{ ID int }
+
+func (*row) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
+
+type a struct{ Body struct{ V any } }
+type b struct{ Body struct{ V any } }
+type c struct{ Body struct{ V any } }
+type envelope struct {
+	V any
+	P *row
+}
+
+func empty() any { var x b; return x.Body }
+
+func filled() any {
+	var x c
+	x.Body.V = row{ID: 2}
+	return x.Body
+}
+
+func pick(first bool) func() any {
+	if first {
+		return empty
+	}
+	return filled
+}
+
+func main() {
+	var x a
+	x.Body.V = row{ID: 1}
+	e := envelope{V: x.Body, P: &row{}}
+	if len(os.Args) > 1 {
+		e.V = pick(len(os.Args) > 2)()
+	}
+	_, _ = json.Marshal(e)
+}

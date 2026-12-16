@@ -1,0 +1,37 @@
+A command encodes what a handler of a table of function literals returns, each
+literal returning a struct of its own.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type credential struct {
+	Cookie string `json:"cookie"`
+	Bearer string `json:"bearer"`
+}
+
+type object struct {
+	ID   string `json:"id"`
+	Code int    `json:"code"`
+}
+
+var handlers = map[string]func(string) (any, error){
+	"credential": func(s string) (any, error) { return credential{Cookie: s, Bearer: s}, nil },
+	"object":     func(s string) (any, error) { return object{ID: s, Code: 1}, nil },
+}
+
+func main() {
+	body, err := handlers[os.Args[1]](os.Args[2])
+	if err != nil {
+		return
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(body)
+}

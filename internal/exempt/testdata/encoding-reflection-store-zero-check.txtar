@@ -1,0 +1,28 @@
+A command reads a type's name through a handle and, elsewhere, whether a value is
+zero. A zero check reads every field of a value it is given, and the walk keeps the
+layout of every type a handle describes once the program checks any value.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import (
+	"fmt"
+	"reflect"
+)
+
+type row struct {
+	ID    int
+	spare int
+}
+
+func name(t reflect.Type) string { return t.Name() }
+
+func zero() bool { return reflect.ValueOf(0).IsZero() }
+
+func main() {
+	fmt.Println(name(reflect.TypeOf(row{ID: 1, spare: 1})), zero())
+}

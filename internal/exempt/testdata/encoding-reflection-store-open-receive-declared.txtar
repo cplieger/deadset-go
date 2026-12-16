@@ -1,0 +1,32 @@
+A command asserts an interface through reflection on what a function literal
+called where it is written returns from a channel, beside a table holding a
+declared function. What the channel carries the stores do not follow, so the
+method stays.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+type other struct{}
+
+func (live) mark() {}
+
+func mkOther() any { return other{} }
+
+var callbacks = []func() any{mkOther}
+
+func main() {
+	_ = callbacks[0]()
+	ch := make(chan any, 1)
+	ch <- live{}
+	value := func() any { return <-ch }()
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(value))
+	println(ok)
+}

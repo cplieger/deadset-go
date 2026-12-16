@@ -1,0 +1,48 @@
+A command ranges a reflect handle of its own type into a parameter of a function
+literal it calls in place and hands the parameter to a dependency that asserts an
+interface on a value it makes from the handle.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+
+require example.com/dep v0.0.0
+
+replace example.com/dep => ./dep
+-- main.go --
+package main
+
+import (
+	"reflect"
+
+	"example.com/dep"
+)
+
+type row struct{}
+
+func (row) Mark() {}
+
+func main() {
+	func(v any) {
+		for _, v = range []any{reflect.TypeFor[row]()} {
+		}
+		dep.Read(v)
+	}(nil)
+}
+-- dep/go.mod --
+module example.com/dep
+
+go 1.27.0
+-- dep/dep.go --
+package dep
+
+import "reflect"
+
+func Read(v any) {
+	if t, ok := v.(reflect.Type); ok {
+		if m, ok := reflect.Zero(t).Interface().(interface{ Mark() }); ok {
+			m.Mark()
+		}
+	}
+}

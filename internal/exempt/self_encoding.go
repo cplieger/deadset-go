@@ -24,8 +24,10 @@ type selfEncodingKey struct {
 }
 
 // selfEncodedTypes is what a walk by standard encoders reads of one type: the types
-// it reads, and by spelling the ones among them that encode themselves in every
-// direction of the walk, which the walk does not enter.
+// it reads, each once per declaration ([declarationSites.identity]), and by spelling
+// the ones among them that encode themselves in every direction of the walk, which
+// the walk does not enter. Two types spelled alike meet as one there, so a value of
+// either met where it is not addressable counts for both.
 type selfEncodedTypes struct {
 	encoded map[string]bool
 	found   []*types.Named
@@ -47,14 +49,14 @@ func (f *encodingFlow) selfEncodedReach(t types.Type, directions methodReach) se
 	found := f.encodedTypes(t)
 	seen := make(map[string]bool, len(found))
 	for _, named := range found {
-		seen[resolve.Spell(named, nil)] = true
+		seen[f.edge.sites.identity(named)] = true
 	}
 	for at := 0; at < len(found); at++ {
 		if encoded[resolve.Spell(found[at], nil)] {
 			continue
 		}
 		for _, next := range f.membersReached(found[at]) {
-			if key := resolve.Spell(next, nil); !seen[key] {
+			if key := f.edge.sites.identity(next); !seen[key] {
 				seen[key] = true
 				found = append(found, next)
 			}
@@ -71,7 +73,9 @@ type meeting struct {
 }
 
 // addressing is every defined type a walk of a value of t meets, by its spelling, the
-// walk entering every field as [encodingFlow.encodedTypes] does. A value is
+// walk entering every field as [encodingFlow.encodedTypes] does and each type it
+// meets once per declaration ([declarationSites.identity]), so that two struct types
+// spelled alike are both walked. A value is
 // addressable where it is met through a pointer, as a slice element, or as an array
 // element or a field of an addressable value, and not as the value itself, a map key
 // or value, or a value an interface holds (https://pkg.go.dev/reflect#Value.CanAddr).
@@ -82,8 +86,11 @@ func (f *encodingFlow) addressing(t types.Type) map[string]*meeting {
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		key := fmt.Sprint(cur.addressable, resolve.Spell(cur.t, nil))
-		if cur.t == nil || seen[key] {
+		if cur.t == nil {
+			continue
+		}
+		key := fmt.Sprint(cur.addressable, f.edge.sites.identity(cur.t))
+		if seen[key] {
 			continue
 		}
 		seen[key] = true

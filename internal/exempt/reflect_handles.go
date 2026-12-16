@@ -182,7 +182,7 @@ func (w *storeWalk) variadicHandles(param *types.Var, arg ast.Expr) {
 func (w *storeWalk) rangedHandles(n *ast.RangeStmt) {
 	container, holds := w.carrier(n.X)
 	for i, assigned := range []ast.Expr{n.Key, n.Value} {
-		node, isLocal := w.local(assigned)
+		node, isLocal := w.rangedTarget(assigned)
 		switch {
 		case !isLocal:
 		case i == 1 && holds:
@@ -191,6 +191,22 @@ func (w *storeWalk) rangedHandles(n *ast.RangeStmt) {
 			w.handleFrom[node] = append(w.handleFrom[node], untrackedHandle)
 		}
 	}
+}
+
+// rangedTarget is the node of the interface-typed local or parameter one range
+// clause assigns ([storeWalk.target]).
+func (w *storeWalk) rangedTarget(assigned ast.Expr) (storeNode, bool) {
+	if assigned == nil {
+		return storeNode{}, false
+	}
+	if node, isLocal := w.local(assigned); isLocal {
+		return node, true
+	}
+	v := parameterNamed(w.info, assigned)
+	if v == nil || !types.IsInterface(v.Type()) {
+		return storeNode{}, false
+	}
+	return w.parameter(v)
 }
 
 // unreadHandles links, for a handle's reading, each handle-typed local one assignment

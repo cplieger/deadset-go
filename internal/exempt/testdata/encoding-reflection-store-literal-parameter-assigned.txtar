@@ -1,0 +1,20 @@
+A command assigns a struct to a parameter of a function literal it calls in place
+and encodes the parameter.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+
+func main() {
+	func(v any) {
+		v = row{ID: 1}
+		_, _ = json.Marshal(v)
+	}(nil)
+}

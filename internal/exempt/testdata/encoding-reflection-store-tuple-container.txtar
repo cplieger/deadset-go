@@ -1,0 +1,29 @@
+A command encodes what a call through a map element returns, the map coming from a
+call with two results.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+
+func build() any { return row{ID: 1} }
+
+func emit(v any) {
+	b, _ := json.Marshal(v)
+	println(string(b))
+}
+
+func handlers() (map[string]func() any, bool) {
+	return map[string]func() any{"x": build}, true
+}
+
+func main() {
+	m, _ := handlers()
+	emit(m["x"]())
+}

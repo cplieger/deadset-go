@@ -1,0 +1,23 @@
+A command calls a function literal where it is written in a deferred call and
+discards its result, a struct nothing encodes, then encodes what a call through a
+function value returns.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type dropped struct{ ID string }
+type row struct{ ID string }
+
+func build() any { return row{ID: "live"} }
+
+func main() {
+	defer func() any { return dropped{ID: "z"} }()
+	source := build
+	_, _ = json.Marshal(source())
+}

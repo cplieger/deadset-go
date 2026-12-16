@@ -1,0 +1,22 @@
+A command encodes what an interface method returns, whose one implementation is a
+generic type's method.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "encoding/json"
+
+type row struct{ ID int }
+type source interface{ Make() any }
+type maker[T any] struct{}
+
+func (maker[T]) Make() any { return row{ID: 1} }
+
+func main() {
+	var s source = maker[int]{}
+	_, _ = json.Marshal(s.Make())
+}

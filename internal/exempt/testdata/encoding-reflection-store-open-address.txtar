@@ -1,0 +1,24 @@
+A command writes a value through a pointer to an interface-typed variable and
+asserts an interface on the variable through reflection. A write through the
+pointer names no place the stores follow, so the method stays.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+func main() {
+	var v any
+	*(&v) = live{}
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(v))
+	println(ok)
+}

@@ -84,6 +84,10 @@ type reach struct {
 	strict bool
 	layout bool
 
+	// every is whether the destination visits every field, exported or not, and reads
+	// those the program writes, as a reflective comparison does.
+	every bool
+
 	// emits is whether an encoder, or a destination that may hand the value to one,
 	// writes the fields to its output, where a field nothing writes is kept at the
 	// class possible unless its tag leaves the zero value out ([tagKeys.omitsZero]).
@@ -139,6 +143,7 @@ func (r reach) union(other reach) reach {
 		results: r.results || other.results,
 		strict:  r.strict || other.strict,
 		layout:  r.layout || other.layout,
+		every:   r.every || other.every,
 		emits:   r.emits || other.emits,
 		opaque:  r.opaque || other.opaque,
 	}
@@ -190,7 +195,7 @@ func (r reach) covers(other reach) bool {
 		len(widened.contained) == len(r.contained) && widened.keys == r.keys && widened.xmlName == r.xmlName &&
 		widened.holders == r.holders && widened.encoders == r.encoders && widened.fills == r.fills &&
 		widened.results == r.results && widened.strict == r.strict && widened.layout == r.layout &&
-		widened.emits == r.emits && widened.opaque == r.opaque
+		widened.every == r.every && widened.emits == r.emits && widened.opaque == r.opaque
 }
 
 // storesOnly reports whether every destination of this reach is a standard
@@ -1017,11 +1022,11 @@ func (f *encodingFlow) members(named *types.Named, site *evidence, d *destinatio
 // struct type with no name a field it visits holds, whose fields are symbols of the
 // type that holds the struct. An exported, a tagged and an embedded struct field are
 // visited (https://pkg.go.dev/encoding/json#Marshal), and every field where the
-// destination reads the struct's layout.
+// destination reads the struct's layout or compares every field.
 func (f *encodingFlow) fields(st *types.Struct, site *evidence, d *destination) {
 	for i := range st.NumFields() {
 		field := st.Field(i)
-		visited := d.reach.layout ||
+		visited := d.reach.layout || d.reach.every ||
 			(field.Exported() || st.Tag(i) != "" || embedsStruct(field)) && !d.reach.keys.skips(st.Tag(i))
 		f.noteDecoded(field, visited, site, d)
 		emits := d.reach.emits && !d.reach.keys.omitsZero(field.Type(), st.Tag(i))
@@ -1362,16 +1367,18 @@ func typesReached(t types.Type) ([]*types.Named, []*types.Struct) {
 // the types the value is composed of, then the types the members of each of those
 // are composed of, until no further type joins. A type reached by several paths
 // joins once, and a generic type instantiated twice joins once per instantiation,
-// because the members of the two carry different types.
+// because the members of the two carry different types: once per declaration and
+// type arguments ([declarationSites.identity]), so two instantiations spelled alike
+// both join.
 func (f *encodingFlow) encoderReach(t types.Type) []*types.Named {
 	found := f.encodedTypes(t)
 	seen := make(map[string]bool, len(found))
 	for _, named := range found {
-		seen[resolve.Spell(named, nil)] = true
+		seen[f.edge.sites.identity(named)] = true
 	}
 	for at := 0; at < len(found); at++ {
 		for _, next := range f.membersReached(found[at]) {
-			key := resolve.Spell(next, nil)
+			key := f.edge.sites.identity(next)
 			if seen[key] {
 				continue
 			}
