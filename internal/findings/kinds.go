@@ -423,12 +423,26 @@ type Result struct {
 	// listing names them, where the run lists components in full, and nil otherwise.
 	Members map[string][]report.Positioned
 
-	Findings    []Finding
-	Withheld    []Finding
+	Findings []Finding
+	Withheld []Finding
+
+	// MayRead is every finding the may-read projection moved to Withheld, at the
+	// class possible, once per symbol and code however many edge evaluations held
+	// it pending. The report's vocabulary has no reason for it, so a caller names
+	// it by its own.
+	MayRead []Finding
+
 	Evaluations []evaluation
 	Stale       []report.StaleSuppression
-	InEffect    int
-	Reasons     int
+
+	// LastReported is the highest component number [ComponentID] minted that a
+	// finding of Findings or an evaluation's pending finding carried before the
+	// may-read projection, from which a later pass mints its own: the projection
+	// only withholds, so the numbers it leaves are the ones the run gives without it.
+	LastReported int
+
+	InEffect int
+	Reasons  int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
@@ -471,8 +485,9 @@ var vocabularyKinds = vocab.Kinds
 // the finished findings of the run, the edge evaluations and the suppression
 // ledger's answer. A draft the Contract cannot carry fails the pass: it is an
 // emitter's defect. The order is fixed: complete, skip, the component cap
-// ([pass.cohere]), the dials ([pass.dial]), the ledger ([pass.decide]), then the edge
-// evaluations.
+// ([pass.cohere]), the dials ([pass.dial]), the ledger ([pass.decide]), the edge
+// evaluations, the component numbering ([pass.mint]), then the may-read projection
+// ([pass.withholdMayRead]), which only withholds.
 func Compute(in *Input, emitters map[vocab.Code]Emitter) (Result, error) {
 	if in == nil || in.Config == nil {
 		return Result{}, fmt.Errorf("%w: no resolved configuration", errInput)

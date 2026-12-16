@@ -34,7 +34,7 @@ type Prepared struct {
 	arriving map[inventory.SymbolID]bool
 
 	// mayRead is every field a reader the reference graph does not see may read
-	// under some configuration ([exempt.Computed.MayRead]).
+	// under some configuration ([exempt.MayRead]).
 	mayRead map[inventory.SymbolID]bool
 
 	// Edges is the target's declared cross-language edges, which the
@@ -112,6 +112,9 @@ func (l *Loaded) Prepare(ctx context.Context, production bool) (*Prepared, error
 			return nil, err
 		}
 		p.add(&computed)
+		for _, id := range exempt.MayRead(program, l.Merged.Tests.Support) {
+			p.mayRead[id] = true
+		}
 	}
 	p.Exemptions = l.Merged.Uncalled.Withdrawn(p.Exemptions)
 	p.testEvidence = l.Merged.Uncalled.Withdrawn(p.testEvidence)
@@ -133,9 +136,6 @@ func (p *Prepared) add(computed *exempt.Computed) {
 	p.Locals = append(p.Locals, computed.Locals...)
 	for _, id := range computed.Arriving {
 		p.arriving[id] = true
-	}
-	for _, id := range computed.MayRead {
-		p.mayRead[id] = true
 	}
 	for _, path := range computed.Unread {
 		if !scope.Listed(p.unread, path) {

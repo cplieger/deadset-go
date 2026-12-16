@@ -319,8 +319,16 @@ func (f *Findings) pending(ctx context.Context, s *searches) (map[string]*implem
 		return nil, err
 	}
 	reported := make(map[string]bool)
-	next := 0
-	for _, one := range f.reportedFindings() {
+	// A finding the may-read projection withheld keeps its symbol here, and the
+	// components are minted past the number the findings reached before it, so the
+	// pending components and what they carry are the ones the run gives without the
+	// projection.
+	next := f.Result.LastReported
+	named := f.Result.Reported()
+	for i := range f.Result.MayRead {
+		named = append(named, &f.Result.MayRead[i])
+	}
+	for _, one := range named {
 		reported[one.Symbol.Ref] = true
 		if n, minted := findings.ComponentNumber(one.Component.ID); minted {
 			next = max(next, n)
@@ -391,19 +399,4 @@ func (f *Findings) withoutGenerated(ctx context.Context, s *searches) (*Findings
 		return nil, err
 	}
 	return swept.Findings(ctx)
-}
-
-// reportedFindings is every finding the report names: its findings and each edge
-// evaluation's pending finding.
-func (f *Findings) reportedFindings() []*findings.Finding {
-	all := make([]*findings.Finding, 0, len(f.Result.Findings))
-	for i := range f.Result.Findings {
-		all = append(all, &f.Result.Findings[i])
-	}
-	for i := range f.Result.Evaluations {
-		if f.Result.Evaluations[i].Finding != nil {
-			all = append(all, f.Result.Evaluations[i].Finding)
-		}
-	}
-	return all
 }

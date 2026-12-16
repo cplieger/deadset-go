@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/cplieger/deadset-go/v2/internal/config"
 	"github.com/cplieger/deadset-go/v2/internal/edges"
 	"github.com/cplieger/deadset-go/v2/internal/exempt"
 	"github.com/cplieger/deadset-go/v2/internal/failure"
+	"github.com/cplieger/deadset-go/v2/internal/findings"
 	"github.com/cplieger/deadset-go/v2/internal/liveness"
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/memory"
@@ -76,6 +78,28 @@ func namedUnbuilt(w io.Writer, unbuilt []load.Unbuilt) {
 	}
 }
 
+// namedMayRead names each finding the may-read projection withheld, a reason the
+// report's withheld counts do not carry ([findings.Result.MayRead]). The target tree
+// chose the path and the name, so each is written terminal-safe.
+func namedMayRead(w io.Writer, withheld []findings.Finding) {
+	for i := range withheld {
+		found := &withheld[i]
+		fmt.Fprintf(w, "deadset-go: %s:%d:%d: %s %s: %s withheld at %s (may-read): a reader the analysis cannot see may read the field it rests on\n",
+			terminalSafe(findings.ReportedPath(found.Position.Path)), found.Position.Line, found.Position.Column,
+			found.Symbol.Kind, terminalSafe(found.Symbol.Name), found.Code, found.Confidence)
+	}
+}
+
+// terminalSafe spells s as a Go string literal does, without its quotes: every
+// byte that is no UTF-8, every rune Go does not print as itself, a control, a
+// bidirectional or other format character and a line separator among them, a
+// backslash and a double quote are escaped, so text the target tree chose cannot act
+// on the terminal and an escape reads back as one.
+func terminalSafe(s string) string {
+	quoted := strconv.Quote(s)
+	return quoted[1 : len(quoted)-1]
+}
+
 // printLines writes the answer of a print verb, one line each, then every configured
 // root that names nothing on stderr by its issue kind, which fails the run.
 func printLines(stdout, stderr io.Writer, verb string, lines []string, unmatched []roots.Unmatched) int {
@@ -85,7 +109,7 @@ func printLines(stdout, stderr io.Writer, verb string, lines []string, unmatched
 		}
 	}
 	for _, one := range unmatched {
-		fmt.Fprintf(stderr, "%s: roots.patterns names nothing: %s\n", vocab.UnmatchedRoot, one.Source)
+		fmt.Fprintf(stderr, "%s: roots.patterns names nothing: %s\n", vocab.UnmatchedRoot, terminalSafe(one.Source))
 	}
 	if len(unmatched) > 0 {
 		return vocab.ExitFindings

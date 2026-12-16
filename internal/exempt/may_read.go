@@ -9,6 +9,7 @@ import (
 
 	"github.com/cplieger/deadset-go/v2/internal/facts"
 	"github.com/cplieger/deadset-go/v2/internal/inventory"
+	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-spec/v8/vocab"
 )
 
@@ -19,44 +20,34 @@ import (
 // queues.
 const mayReadLimit = 1 << 16
 
-// mayRead is every field a reader the reference graph does not see may read: each
-// field reachable from the type of an operand of reflect.DeepEqual, which compares
-// fields at any depth, and from the type of each concrete value boxed inside a
-// function literal whose result holds interface values, or into a value assigned to
-// a named result that holds them, because the store graph links neither to a
-// caller, so the value may reach any reader the caller hands it to. Only a site the
-// run's mode counts is read ([holdsInMode]). It retains nothing: the
-// findings pass withholds a write-only finding about such a field after every other
-// decision ([Computed.MayRead]). The walk is a conservative reach rule, not a model
-// of either reader ([mayReadWalk.walk]).
-func mayRead(in *Program) []inventory.SymbolID {
-	return mayReadWithin(in, mayReadLimit)
-}
-
-// mayReadIn is [mayRead] where the detector table holds the encoding-reflection
-// class and the options leave it on, and nothing otherwise or for a program with
-// no loaded syntax.
-func mayReadIn(in *Program, detectors map[vocab.Exemption]Detector, disabled map[vocab.Exemption]bool) []inventory.SymbolID {
-	if _, carried := detectors[vocab.EncodingReflection]; !carried || disabled[vocab.EncodingReflection] || in.Facts == nil {
+// MayRead is every field a reader the reference graph does not see may read: each
+// field reachable from the type of an operand of a call that may reach
+// reflect.DeepEqual, which compares fields at any depth, and from the type of each
+// value a site inside a selected syntax range boxes or hands on: a function literal
+// whose result holds interface values, and the value assigned to a named result that
+// holds them, because the store graph links neither to a caller, so the value may
+// reach any reader the caller hands it to. [mayReadSeeds.scan] decides which files it
+// reads. It answers nothing where the options disable the encoding-reflection class,
+// and every field where it cannot recover a selected value's type. It retains
+// nothing: the findings pass withholds a write-only finding about such a field after
+// every other decision. The walk is a conservative reach rule, not a model of either
+// reader ([mayReadWalk.walk]).
+func MayRead(in *Program, support map[load.PackageID]bool) []inventory.SymbolID {
+	if slices.Contains(in.Options.Disabled, vocab.EncodingReflection) {
 		return nil
 	}
-	return mayRead(in)
+	return mayReadWithin(in, support, mayReadLimit)
 }
 
-// mayReadWithin is [mayRead] under a limit of work.
-func mayReadWithin(in *Program, limit int) []inventory.SymbolID {
-	s := &mayReadSeeds{seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
-	for p, file := range inventory.Sources(in.Facts.Program(), in.Resolve.Positions().Fset) { // each file once
-		if !counted(in, file.Pos()) {
-			continue
-		}
-		s.info = p.TypesInfo
-		ast.Inspect(file, s.visit)
-		if s.carries.over {
-			return everyField(in)
-		}
+// mayReadWithin is [MayRead] under a limit of work.
+func mayReadWithin(in *Program, support map[load.PackageID]bool, limit int) []inventory.SymbolID {
+	s := &mayReadSeeds{in: in, seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
+	if !s.scan(support) || s.unknown {
+		return everyField(in)
 	}
-	s.boxedInside(in.programConversions)
+	if len(s.ranges) > 0 {
+		s.boxedInside(in.programConversions, s.unlisted)
+	}
 
 	w := &mayReadWalk{in: in, seen: make(map[types.Type]bool), found: make(map[inventory.SymbolID]bool), limit: limit}
 	for _, seed := range s.seeds {
@@ -77,28 +68,56 @@ type posRange struct{ from, to token.Pos }
 
 // mayReadSeeds collects the walk's starting types in one pass over the syntax.
 type mayReadSeeds struct {
-	info    *types.Info
-	seeds   []types.Type          // each once
-	seeded  map[types.Type]bool   // keyed by the type value itself, like [mayReadWalk.seen]
-	ranges  []posRange            // the function literals and the named-result values whose boxed values are seeds
-	named   map[types.Object]bool // the named results that hold interface values
-	carries carrier
+	in       *Program
+	info     *types.Info
+	seeds    []types.Type          // each once
+	seeded   map[types.Type]bool   // keyed by the type value itself, like [mayReadWalk.seen]
+	ranges   []posRange            // the function literals and the named-result values whose boxed values are seeds
+	named    map[types.Object]bool // the named results that hold interface values
+	unlisted []facts.Conversion    // the values handed on that facts.Conversions does not list
+	carries  carrier
+	unknown  bool // a selected value's type is lost: the answer is every field
 }
 
-// visit records the seeds one node starts: the operands of a DeepEqual call, the
-// syntax of a function literal whose result holds interface values, and the values
-// a function assigns to such a named result. A function's named results are met
-// before its body, deferred literals included. It stops once the question of which
-// types hold interface values passes its limit.
+// scan visits every file the run counts once per group of [programGroups], the
+// groups the program's conversion sites come from. Under a production mode it skips
+// the files of a package in support, unless the mode counts a consumer's test file as
+// production: support is decided with every test file as test code, so such a test
+// may then be the production caller of a support package. It reports false once the
+// question of which types hold interface values passes its limit.
+func (s *mayReadSeeds) scan(support map[load.PackageID]bool) bool {
+	in := s.in
+	skipSupport := in.Mode.Production && !in.Mode.ConsumerTestsProduction
+	for group, pkgs := range programGroups(in.Result) {
+		for p, file := range inventory.Sources(pkgs, in.Result.Fset) {
+			if !counted(in, file.Pos()) || (group == 0 && skipSupport && support[in.Result.ID(p)]) {
+				continue
+			}
+			s.info = p.TypesInfo
+			ast.Inspect(file, s.visit)
+			if s.carries.over {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// visit records the seeds one node starts: the operands of a call that may reach
+// DeepEqual, the syntax of a function literal whose result holds interface values,
+// the values a function assigns to such a named result, and the values handed on
+// that [facts.Conversions] does not list. A function's named results are met before
+// its body, deferred literals included. It stops once the question of which types
+// hold interface values passes its limit.
 func (s *mayReadSeeds) visit(n ast.Node) bool {
 	if s.carries.over {
 		return false
 	}
 	switch n := n.(type) {
 	case *ast.CallExpr:
-		if s.deepEqual(n.Fun) {
+		if s.deepEqual(n) {
 			for _, arg := range n.Args {
-				s.add(s.boxedType(arg))
+				s.add(facts.CoreOf(s.boxedType(arg)))
 			}
 		}
 	case *ast.FuncLit:
@@ -110,6 +129,11 @@ func (s *mayReadSeeds) visit(n ast.Node) bool {
 		s.namedResults(n.Type)
 	case *ast.AssignStmt:
 		s.assigned(n)
+		s.redeclared(n)
+	case *ast.RangeStmt:
+		s.ranged(n)
+	case *ast.Ident:
+		s.instantiated(n)
 	}
 	return true
 }
@@ -128,19 +152,34 @@ func (s *mayReadSeeds) add(t types.Type) {
 	}
 }
 
-// deepEqual reports whether a callee expression names reflect.DeepEqual.
-func (s *mayReadSeeds) deepEqual(fun ast.Expr) bool {
-	var id *ast.Ident
-	switch f := ast.Unparen(fun).(type) {
-	case *ast.Ident:
-		id = f
-	case *ast.SelectorExpr:
-		id = f.Sel
-	default:
+// deepEqualSignature is the signature of reflect.DeepEqual, which a function value
+// that may hold it has.
+var deepEqualSignature = types.NewSignatureType(nil, nil, nil,
+	types.NewTuple(types.NewParam(token.NoPos, nil, "x", types.Universe.Lookup("any").Type()), types.NewParam(token.NoPos, nil, "y", types.Universe.Lookup("any").Type())),
+	types.NewTuple(types.NewParam(token.NoPos, nil, "", types.Typ[types.Bool])), false)
+
+// deepEqual reports whether a call may reach reflect.DeepEqual: a call naming it,
+// and a call of a function value of its signature, a type parameter's core type
+// included, or of a type parameter whose core type is lost, that the call graph
+// resolves to it or cannot resolve ([facts.Callees.Of]).
+func (s *mayReadSeeds) deepEqual(call *ast.CallExpr) bool {
+	if fn, named := s.info.Uses[calledIdent(call.Fun)].(*types.Func); named {
+		return isDeepEqual(fn)
+	}
+	tv, typed := s.info.Types[call.Fun]
+	if !typed || tv.IsType() {
 		return false
 	}
-	fn, isFunc := s.info.Uses[id].(*types.Func)
-	return isFunc && fn.Pkg() != nil && fn.Pkg().Path() == reflectPackage && fn.Name() == "DeepEqual"
+	if core := facts.CoreOf(tv.Type); core != nil && !types.Identical(core.Underlying(), deepEqualSignature) {
+		return false
+	}
+	callees, dynamic := s.in.callees(s.info, call)
+	return dynamic || slices.ContainsFunc(callees, func(c facts.Callee) bool { return isDeepEqual(c.Fn) })
+}
+
+// isDeepEqual reports whether fn is reflect.DeepEqual.
+func isDeepEqual(fn *types.Func) bool {
+	return fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == reflectPackage && fn.Name() == "DeepEqual"
 }
 
 // boxedType is the type of the value an expression boxes: its own type, or the type
@@ -169,39 +208,126 @@ func (s *mayReadSeeds) namedResults(t *ast.FuncType) {
 	}
 }
 
+// namedResult reports whether an assigned expression names a named result that
+// holds interface values.
+func (s *mayReadSeeds) namedResult(e ast.Expr) bool {
+	id, isIdent := ast.Unparen(e).(*ast.Ident)
+	return isIdent && s.named[s.info.Uses[id]]
+}
+
 // assigned records, for an assignment to a named result that holds interface
-// values, the type of the value assigned and the syntax of the expression, whose
-// boxed values are seeds too; a bare return returns those values.
+// values, a short declaration's included, the type of the value assigned and the
+// syntax of the expression, whose boxed values are seeds too; a bare return
+// returns those values.
 func (s *mayReadSeeds) assigned(assign *ast.AssignStmt) {
 	for i, lhs := range assign.Lhs {
-		id, isIdent := ast.Unparen(lhs).(*ast.Ident)
-		if !isIdent || !s.named[s.info.Uses[id]] {
+		if !s.namedResult(lhs) {
 			continue
 		}
-		rhs, slot := assign.Rhs[0], s.info.TypeOf(assign.Rhs[0])
-		if len(assign.Rhs) == len(assign.Lhs) {
-			rhs, slot = assign.Rhs[i], s.boxedType(assign.Rhs[i])
-		} else if tuple, isTuple := slot.(*types.Tuple); isTuple && i < tuple.Len() {
-			slot = tuple.At(i).Type()
-		}
+		slot, _ := s.slot(assign, i)
 		s.add(slot)
+		rhs := assign.Rhs[min(i, len(assign.Rhs)-1)]
 		s.ranges = append(s.ranges, posRange{from: rhs.Pos(), to: rhs.End()})
 	}
 }
 
-// boxedInside records as a seed the concrete type of every conversion site inside a
-// recorded range: a value a literal returns, holds in a local before it returns it,
-// or puts in a container it returns, and a value boxed into a named result's value.
-func (s *mayReadSeeds) boxedInside(sites []facts.Conversion) {
-	merged := mergeRanges(s.ranges)
-	for i := range sites {
-		site := &sites[i]
-		if types.IsInterface(site.From) {
+// redeclared records, for a short declaration that assigns again to a variable of
+// interface type, the boxing of the concrete value it assigns, which
+// [facts.Conversions] does not list; a range then holds it like any other site.
+func (s *mayReadSeeds) redeclared(assign *ast.AssignStmt) {
+	if assign.Tok != token.DEFINE {
+		return
+	}
+	for i, lhs := range assign.Lhs {
+		id, _ := lhs.(*ast.Ident)
+		if v, reused := s.info.Uses[id].(*types.Var); !reused || !types.IsInterface(v.Type()) {
 			continue
 		}
-		after := sort.Search(len(merged), func(j int) bool { return merged[j].from > site.Site })
-		if after > 0 && site.Site < merged[after-1].to {
-			s.add(site.From)
+		if from, at := s.slot(assign, i); from != nil && !types.IsInterface(from) {
+			s.unlisted = append(s.unlisted, facts.Conversion{From: from, Site: at})
+		}
+	}
+}
+
+// instantiated records each type argument of an instantiation an identifier names,
+// which a generic function may box into a value it hands on and which
+// [facts.Conversions] lists only where the constraint requires a method; a range
+// then holds it like any other site.
+func (s *mayReadSeeds) instantiated(id *ast.Ident) {
+	if inst, generic := s.info.Instances[id]; generic {
+		for arg := range inst.TypeArgs.Types() {
+			s.unlisted = append(s.unlisted, facts.Conversion{From: arg, Site: id.Pos()})
+		}
+	}
+}
+
+// slot is the type of the value an assignment gives its destination at i, and where
+// that value is written: the one multi-valued operand's for every destination.
+func (s *mayReadSeeds) slot(assign *ast.AssignStmt, i int) (types.Type, token.Pos) {
+	if len(assign.Rhs) == len(assign.Lhs) {
+		return s.boxedType(assign.Rhs[i]), assign.Rhs[i].Pos()
+	}
+	rhs := assign.Rhs[0]
+	if tuple, isTuple := s.info.TypeOf(rhs).(*types.Tuple); isTuple && i < tuple.Len() {
+		return tuple.At(i).Type(), rhs.Pos()
+	}
+	return s.info.TypeOf(rhs), rhs.Pos()
+}
+
+// ranged records, for a range clause assigning to a named result that holds
+// interface values, the type the clause yields that destination, through a type
+// parameter's core type, and the syntax of the ranged expression, whose boxed values
+// are seeds too. A value it yields a local of interface type is handed on there,
+// which [facts.Conversions] does not list over a type parameter. Over a type
+// parameter whose core type is lost, the type of what such a destination gets is
+// lost too.
+func (s *mayReadSeeds) ranged(r *ast.RangeStmt) {
+	if r.Tok != token.ASSIGN {
+		return
+	}
+	over := s.info.TypeOf(r.X)
+	core := facts.CoreOf(over)
+	key, value := facts.RangeTypes(core)
+	result := false
+	for _, one := range [...]struct {
+		to      ast.Expr
+		yielded types.Type
+	}{{r.Key, key}, {r.Value, value}} {
+		if one.to == nil {
+			continue
+		}
+		dest := s.info.TypeOf(one.to) // nil for the blank identifier
+		switch {
+		case s.namedResult(one.to):
+			s.add(one.yielded)
+			result = true
+		case dest != nil && types.IsInterface(dest):
+			s.unlisted = append(s.unlisted, facts.Conversion{From: one.yielded, Site: r.X.Pos()})
+		default:
+			continue
+		}
+		s.unknown = s.unknown || (over != nil && core == nil)
+	}
+	if result {
+		s.ranges = append(s.ranges, posRange{from: r.X.Pos(), to: r.X.End()})
+	}
+}
+
+// boxedInside records as a seed the concrete type of every value a site inside a
+// recorded range boxes or hands on, whatever the site: a value a literal returns,
+// holds in a local before it returns it, or puts in a container it returns, a value
+// boxed into a named result's value, an assertion's derived value, a type argument
+// and a sibling destination's value. A site that may hand on nothing still seeds, so
+// the pass withholds too much rather than too little.
+func (s *mayReadSeeds) boxedInside(sets ...[]facts.Conversion) {
+	merged := mergeRanges(s.ranges)
+	for _, sites := range sets {
+		for i := range sites {
+			site := &sites[i]
+			after := sort.Search(len(merged), func(j int) bool { return merged[j].from > site.Site })
+			if after > 0 && site.Site < merged[after-1].to {
+				s.add(site.From)
+			}
 		}
 	}
 }
@@ -249,32 +375,32 @@ func (w *mayReadWalk) walk(t types.Type) bool {
 			continue
 		}
 		w.seen[one] = true
-		if w.work += 1 + heldCount(one); w.work > w.limit {
+		st, isStruct := one.Underlying().(*types.Struct)
+		if !isStruct {
+			next := elements(one.Underlying())
+			if w.work += 1 + len(next); w.work > w.limit {
+				return false
+			}
+			queue = append(queue, next...)
+			continue
+		}
+		if w.work += 1 + st.NumFields(); w.work > w.limit {
 			return false
 		}
-		next := heldTypes(one)
-		if st, isStruct := one.Underlying().(*types.Struct); isStruct {
-			for field := range st.Fields() {
-				if id, held := w.in.Resolve.Object(field.Origin()); held {
-					w.found[id] = true
-				}
+		for field := range st.Fields() {
+			if id, held := w.in.Resolve.Object(field.Origin()); held {
+				w.found[id] = true
 			}
+			queue = append(queue, field.Type())
 		}
-		queue = append(queue, next...)
 	}
 	return true
 }
 
-// heldTypes is the types one type's values hold: a struct's field types, the element
-// of a pointer, an array or a slice, and a map's key and value.
-func heldTypes(t types.Type) []types.Type {
-	switch u := t.Underlying().(type) {
-	case *types.Struct:
-		found := make([]types.Type, 0, u.NumFields())
-		for field := range u.Fields() {
-			found = append(found, field.Type())
-		}
-		return found
+// elements is the types the values of a pointer, an array, a slice or a map hold:
+// the element, and a map's key too.
+func elements(u types.Type) []types.Type {
+	switch u := u.(type) {
 	case *types.Pointer:
 		return []types.Type{u.Elem()}
 	case *types.Array:
@@ -285,20 +411,6 @@ func heldTypes(t types.Type) []types.Type {
 		return []types.Type{u.Key(), u.Elem()}
 	default:
 		return nil
-	}
-}
-
-// heldCount is how many types [heldTypes] lists for t.
-func heldCount(t types.Type) int {
-	switch u := t.Underlying().(type) {
-	case *types.Struct:
-		return u.NumFields()
-	case *types.Pointer, *types.Array, *types.Slice:
-		return 1
-	case *types.Map:
-		return 2
-	default:
-		return 0
 	}
 }
 
@@ -377,18 +489,9 @@ func (c *carrier) answer(t types.Type, depth int) (held bool, cycle int) {
 		c.memo[t] = true
 		return true, noCycle
 	}
-	var next []types.Type
-	switch u := t.Underlying().(type) {
-	case *types.Pointer:
-		next = []types.Type{u.Elem()}
-	case *types.Array:
-		next = []types.Type{u.Elem()}
-	case *types.Slice:
-		next = []types.Type{u.Elem()}
-	case *types.Chan:
-		next = []types.Type{u.Elem()}
-	case *types.Map:
-		next = []types.Type{u.Key(), u.Elem()}
+	next := elements(t.Underlying())
+	if ch, isChan := t.Underlying().(*types.Chan); isChan {
+		next = []types.Type{ch.Elem()}
 	}
 	c.path[t] = depth
 	defer delete(c.path, t)

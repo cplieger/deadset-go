@@ -28,7 +28,7 @@ func (p *referencePass) readStructConversion(call *ast.CallExpr, encl inventory.
 		return
 	}
 	site := &identityRead{read: make(map[inventory.SymbolID]bool), encl: encl, pos: call.Pos()}
-	to := coreOf(target.Type)
+	to := CoreOf(target.Type)
 	for _, operand := range p.operandTypes(from, make(map[inventory.Offset]bool)) {
 		a, b, convertible := convertedStructs(operand, to)
 		if convertible {
@@ -65,37 +65,62 @@ func (p *referencePass) operandTypes(t types.Type, seen map[inventory.Offset]boo
 	return held
 }
 
-// coreOf is the type a type parameter destination converts to, its constraint's
-// single underlying type, and the type itself for anything else. A constraint whose
-// terms hold several underlying types has no core type and converts no struct.
-func coreOf(t types.Type) types.Type {
+// CoreOf is the type a type parameter converts to, ranges as and calls as: the one
+// underlying type of every type its constraint's terms hold, through constraints it
+// embeds at any depth, and the type itself for anything else. A constraint whose
+// terms hold several underlying types, or that holds no term, has none: nil.
+func CoreOf(t types.Type) types.Type {
 	param, isParam := types.Unalias(t).(*types.TypeParam)
 	if !isParam {
 		return t
 	}
-	iface, isInterface := param.Constraint().Underlying().(*types.Interface)
-	if !isInterface {
-		return nil
+	core, _ := termsCore(param.Constraint())
+	return core
+}
+
+// termsCore is the one underlying type of the types a constraint or one of its terms
+// holds, nil where they hold several, and whether it restricts the types at all: a
+// constraint of methods only, or that embeds only such constraints, restricts none,
+// so it counts for nothing in the constraint that embeds it.
+func termsCore(t types.Type) (core types.Type, restricts bool) {
+	switch u := t.Underlying().(type) {
+	case *types.Union:
+		return unionCore(u), true
+	case *types.Interface:
+		return embeddedCore(u)
+	default:
+		return u, true
 	}
+}
+
+// unionCore is the one underlying type of every term of a union, nil where they
+// hold several or a term restricts no type.
+func unionCore(u *types.Union) types.Type {
 	var core types.Type
-	for embedded := range iface.EmbeddedTypes() {
-		var terms []types.Type
-		if union, isUnion := embedded.(*types.Union); isUnion {
-			for term := range union.Terms() {
-				terms = append(terms, term.Type())
-			}
-		} else {
-			terms = append(terms, embedded)
+	for term := range u.Terms() {
+		one, limits := termsCore(term.Type())
+		if !limits || one == nil || (core != nil && !types.Identical(core, one)) {
+			return nil
 		}
-		for _, term := range terms {
-			under := term.Underlying()
-			if core != nil && !types.Identical(core, under) {
-				return nil
-			}
-			core = under
-		}
+		core = one
 	}
 	return core
+}
+
+// embeddedCore is the one underlying type every constraint an interface embeds that
+// restricts the types agrees on, and whether one restricts them.
+func embeddedCore(iface *types.Interface) (core types.Type, restricts bool) {
+	for embedded := range iface.EmbeddedTypes() {
+		one, limits := termsCore(embedded)
+		if !limits {
+			continue
+		}
+		if one == nil || (restricts && !types.Identical(core, one)) {
+			return nil, true
+		}
+		core, restricts = one, true
+	}
+	return core, restricts
 }
 
 // convertedStructs is the two struct types one conversion pairs: the underlying

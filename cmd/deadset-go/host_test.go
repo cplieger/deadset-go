@@ -257,6 +257,7 @@ var runners = map[string][]string{
 	"host_test.go":                   {"processIn"},
 	"linked_members_unix_test.go":    {"commandBinary"},
 	"main_matrix_test.go":            {"invokedIn"},
+	"may_read_report_test.go":        {"invokedIn"},
 	"signal_unix_test.go":            {"commandBinary"},
 	"symlinked_paths_test.go":        {"processIn"},
 	"unplaced_packages_unix_test.go": {"commandBinary"},

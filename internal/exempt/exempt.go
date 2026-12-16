@@ -27,6 +27,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
 	"github.com/cplieger/deadset-spec/v8/vocab"
+	"golang.org/x/tools/go/packages"
 )
 
 // Detectors is every class this analyzer computes, mapped to its detection. A test
@@ -289,11 +290,12 @@ func NewProgram(l *Loaded) (*Program, error) {
 		return nil, fmt.Errorf("%w: no file set", inventory.ErrIncompleteLoad)
 	}
 	p := &Program{Loaded: *l, sources: l.Result.Sources()}
-	p.allConversions = facts.Conversions(p.Resolve.Positions(), p.Result.Packages)
+	groups := programGroups(p.Result)
+	p.allConversions = facts.Conversions(p.Resolve.Positions(), groups[0])
 	p.conversions = concrete(p.allConversions)
 	p.programConversions = slices.Clone(p.conversions)
-	for _, consumer := range p.Result.Referencing() {
-		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), consumer.Packages))...)
+	for _, pkgs := range groups[1:] {
+		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), pkgs))...)
 	}
 	p.published = publishedConversions(p)
 	p.functions = programFunctions(p)
@@ -301,6 +303,19 @@ func NewProgram(l *Loaded) (*Program, error) {
 	p.assert = newAssertable(p)
 	p.assertions = satisfactionAssertions(p)
 	return p, nil
+}
+
+// programGroups is the target's packages, then each loaded consumer's: every group
+// is read on its own, each file once under the variant that compiles it first
+// ([inventory.Sources]), so a file two groups load is read in each.
+func programGroups(r *load.Result) [][]*packages.Package {
+	consumers := r.Referencing()
+	groups := make([][]*packages.Package, 0, 1+len(consumers))
+	groups = append(groups, r.Packages)
+	for _, consumer := range consumers {
+		groups = append(groups, consumer.Packages)
+	}
+	return groups
 }
 
 // Detector is one class's detection over one loaded configuration. It returns
@@ -334,11 +349,6 @@ type Computed struct {
 	// N's tree search could not read, where a class asked it to search, each of
 	// which counts as naming every function and variable of the target.
 	Unread []string
-
-	// MayRead is every field a reader the reference graph does not see may read
-	// ([mayRead]), computed where the encoding-reflection class runs. It retains
-	// nothing: the findings pass withholds a write-only finding about such a field.
-	MayRead []inventory.SymbolID
 }
 
 // Compute runs every class the detector table holds and the options do not disable,
@@ -386,7 +396,7 @@ func Compute(in *Program, detectors map[vocab.Exemption]Detector) (Computed, err
 	for _, set := range [][]Exemption{found, evidence, filled} {
 		slices.SortStableFunc(set, byEvidence)
 	}
-	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries(), MayRead: mayReadIn(in, detectors, disabled)}, nil
+	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries()}, nil
 }
 
 // recordSet is which part of [Computed] one record of a class goes to, if any.

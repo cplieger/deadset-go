@@ -132,10 +132,8 @@ func analyze(ctx context.Context, dir string, args []string, stderr io.Writer) i
 		return failed(ctx, stderr, err)
 	}
 	namedUnbuilt(stderr, found.Unbuilt)
-	for _, skip := range built.TypeErrorSkips {
-		fmt.Fprintf(stderr, "deadset-go: %s:%d: %s: the function or statement holding this type error is not evaluated\n",
-			skip.Path, skip.Line, skip.Message)
-	}
+	namedMayRead(stderr, found.Result.MayRead)
+	namedTypeErrorSkips(stderr, built.TypeErrorSkips)
 
 	reporters := &req.Config.Reporters
 	report.Cap(built, reporters.MaxFindings, reporters.BySize)
@@ -401,5 +399,15 @@ func counted(n int, noun string) string {
 		return strconv.Itoa(n) + " " + noun + "es"
 	default:
 		return strconv.Itoa(n) + " " + noun + "s"
+	}
+}
+
+// namedTypeErrorSkips names each type error whose function or statement the run
+// does not evaluate. The target tree chose the path and the message, so each is
+// written terminal-safe.
+func namedTypeErrorSkips(w io.Writer, skips []report.TypeErrorSkip) {
+	for _, skip := range skips {
+		fmt.Fprintf(w, "deadset-go: %s:%d: %s: the function or statement holding this type error is not evaluated\n",
+			terminalSafe(skip.Path), skip.Line, terminalSafe(skip.Message))
 	}
 }
