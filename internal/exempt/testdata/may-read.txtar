@@ -3,7 +3,8 @@ unfollowed result reads: values handed to reflect.DeepEqual, through an alias or
 function literals that return an interface (a map of handlers, a literal bound to a
 variable, a value held in a local first), and values given to a named result,
 assigned in a deferred literal, returned bare or assigned from a call of two
-results. Unsent reaches no reader, and testOnly only a test compares.
+results. viaImport reaches DeepEqual through an import name. Unsent reaches no
+reader, and testOnly only a test compares.
 
 -- go.mod --
 module example.com/deep
@@ -141,6 +142,16 @@ func Serve() {
 	u := Unsent{Spare: "s"}
 	_ = u
 }
+-- import.go --
+package deep
+
+import r "reflect"
+
+// viaImport reaches reflect.DeepEqual only through an import name.
+type viaImport struct{ e int }
+
+// Same compares a value with itself through the import name.
+func Same() bool { return r.DeepEqual(viaImport{e: 1}, viaImport{e: 1}) }
 -- deep_test.go --
 package deep
 

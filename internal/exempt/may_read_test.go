@@ -1,6 +1,8 @@
 package exempt
 
 import (
+	"go/token"
+	"go/types"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +54,7 @@ func TestMayReadAnswersWhatAReaderTheGraphCannotSeeMayRead(t *testing.T) {
 	}{
 		{how: "a DeepEqual operand", typeName: "pair", want: qualify("example.com/deep", "pair", "a", "b")},
 		{how: "a DeepEqual operand through an alias", typeName: "viaAlias", want: qualify("example.com/deep", "viaAlias", "d")},
+		{how: "a DeepEqual called through an import name", typeName: "viaImport", want: qualify("example.com/deep", "viaImport", "e")},
 		{how: "the first result of a call handed whole to DeepEqual", typeName: "left", want: qualify("example.com/deep", "left", "l")},
 		{how: "the second result of a call handed whole to DeepEqual", typeName: "right", want: qualify("example.com/deep", "right", "r")},
 		{how: "a field of a DeepEqual operand's field", typeName: "inner", want: qualify("example.com/deep", "inner", "c")},
@@ -93,5 +96,28 @@ func TestMayReadAnswersTheSameWithinItsLimit(t *testing.T) {
 	want, _ := mayReadRefs(t, mayReadLimit)
 	if got, _ := mayReadRefs(t, 1<<10); !slices.Equal(got, want) {
 		t.Errorf("mayReadWithin(may-read.txtar, 1<<10) answered\n%v\nwant\n%v", got, want)
+	}
+}
+
+// A type that meets itself again before a later branch reaches an interface holds
+// interface values, and so does the type on the cycle asked afterwards: a false
+// answer reached through the open cycle is not kept.
+func TestCarrierAnswersEveryTypeOfACycleThatReachesAnInterface(t *testing.T) {
+	t.Parallel()
+	pkg := types.NewPackage("example.com/cycle", "cycle")
+	named := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "table", nil), nil, nil)
+	pointer := types.NewPointer(named)
+	named.SetUnderlying(types.NewMap(pointer, types.Universe.Lookup("any").Type()))
+	closed := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "list", nil), nil, nil)
+	closed.SetUnderlying(types.NewSlice(types.NewPointer(closed)))
+
+	c := carrier{memo: make(map[types.Type]bool), limit: mayReadLimit}
+	for _, test := range []struct {
+		t    types.Type
+		want bool
+	}{{named, true}, {pointer, true}, {closed, false}, {types.NewPointer(closed), false}} {
+		if got := c.interfaces(test.t); got != test.want || c.over {
+			t.Errorf("carrier.interfaces(%v) = %t (over %t), want %t", test.t, got, c.over, test.want)
+		}
 	}
 }

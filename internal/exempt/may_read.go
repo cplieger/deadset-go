@@ -14,49 +14,49 @@ import (
 )
 
 // mayReadLimit is how much work each half of the may-read pass does over one
-// configuration, in types visited and edges queued, before it stops and answers
-// every field of the program: finding which results hold interface values, and the
-// walk from the seeds.
+// configuration before it stops and answers every field of the program: the
+// questions of which types hold interface values, one unit per type answered
+// afresh, and the walk from the seeds, one unit per type walked and per edge it
+// queues.
 const mayReadLimit = 1 << 16
 
 // mayRead is every field a reader the reference graph does not see may read: each
 // field reachable from the type of an operand of reflect.DeepEqual, which compares
-// every field at any depth, and from the type of each concrete value boxed inside a
+// fields at any depth, and from the type of each concrete value boxed inside a
 // function literal whose result holds interface values, or into a value assigned to
 // a named result that holds them, because the store graph links neither to a
 // caller, so the value may reach any reader the caller hands it to. Only a site the
-// run's mode counts starts the walk ([holdsInMode]). It retains nothing: the
+// run's mode counts is read ([holdsInMode]). It retains nothing: the
 // findings pass withholds a write-only finding about such a field after every other
 // decision ([Computed.MayRead]). The walk is a conservative reach rule, not a model
-// of either reader: it stops at an interface or a type parameter.
+// of either reader ([mayReadWalk.walk]).
 func mayRead(in *Program) ([]inventory.SymbolID, error) {
 	return mayReadWithin(in, mayReadLimit)
 }
 
 // mayReadWithin is [mayRead] under a limit of work.
 func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
-	s := &mayReadSeeds{named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
+	s := &mayReadSeeds{seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
 	groups := [][]*packages.Package{in.Result.Packages}
 	for _, consumer := range in.Result.Referencing() {
 		groups = append(groups, consumer.Packages)
 	}
 	for _, pkgs := range groups { // each file once, under the variant the conversion sites come from
 		for p, file := range inventory.Sources(pkgs, in.Result.Fset) {
+			if !counted(in, file.Pos()) {
+				continue
+			}
 			s.info = p.TypesInfo
-			ast.Inspect(file, s.visit)
+			if ast.Inspect(file, s.visit); s.carries.over {
+				return everyField(in), nil
+			}
 		}
-	}
-	if s.carries.over {
-		return everyField(in), nil
 	}
 	s.boxedInside(in.programConversions)
 
 	w := &mayReadWalk{in: in, seen: make(map[types.Type]bool), found: make(map[inventory.SymbolID]bool), limit: limit}
 	for _, seed := range s.seeds {
-		if w.seen[types.Unalias(seed.t)] {
-			continue
-		}
-		if w.counted(seed.at) && !w.walk(seed.t) {
+		if !w.walk(seed) {
 			return everyField(in), nil
 		}
 	}
@@ -68,19 +68,14 @@ func mayReadWithin(in *Program, limit int) ([]inventory.SymbolID, error) {
 	return found, nil
 }
 
-// mayReadSeed is one type the walk starts from and the site that hands it on.
-type mayReadSeed struct {
-	t  types.Type
-	at token.Pos
-}
-
 // posRange is the syntax of one expression or function literal.
 type posRange struct{ from, to token.Pos }
 
 // mayReadSeeds collects the walk's starting types in one pass over the syntax.
 type mayReadSeeds struct {
 	info    *types.Info
-	seeds   []mayReadSeed
+	seeds   []types.Type          // each once
+	seeded  map[types.Type]bool   // keyed by the type value itself, like [mayReadWalk.seen]
 	ranges  []posRange            // the function literals and the named-result values whose boxed values are seeds
 	named   map[types.Object]bool // the named results that hold interface values
 	carries carrier
@@ -89,13 +84,17 @@ type mayReadSeeds struct {
 // visit records the seeds one node starts: the operands of a DeepEqual call, the
 // syntax of a function literal whose result holds interface values, and the values
 // a function assigns to such a named result. A function's named results are met
-// before its body, deferred literals included.
+// before its body, deferred literals included. It stops once the question of which
+// types hold interface values passes its limit.
 func (s *mayReadSeeds) visit(n ast.Node) bool {
+	if s.carries.over {
+		return false
+	}
 	switch n := n.(type) {
 	case *ast.CallExpr:
 		if s.deepEqual(n.Fun) {
 			for _, arg := range n.Args {
-				s.add(s.boxedType(arg), arg.Pos())
+				s.add(s.boxedType(arg))
 			}
 		}
 	case *ast.FuncLit:
@@ -111,16 +110,17 @@ func (s *mayReadSeeds) visit(n ast.Node) bool {
 	return true
 }
 
-// add records one seed, each component of a value of several results its own.
-func (s *mayReadSeeds) add(t types.Type, at token.Pos) {
+// add records one seed, once, each component of a value of several results its own.
+func (s *mayReadSeeds) add(t types.Type) {
 	if tuple, isTuple := t.(*types.Tuple); isTuple {
 		for v := range tuple.Variables() {
-			s.add(v.Type(), at)
+			s.add(v.Type())
 		}
 		return
 	}
-	if t != nil && !types.IsInterface(t) {
-		s.seeds = append(s.seeds, mayReadSeed{t: t, at: at})
+	if t = types.Unalias(t); t != nil && !types.IsInterface(t) && !s.seeded[t] {
+		s.seeded[t] = true
+		s.seeds = append(s.seeds, t)
 	}
 }
 
@@ -180,7 +180,7 @@ func (s *mayReadSeeds) assigned(assign *ast.AssignStmt) {
 		} else if tuple, isTuple := slot.(*types.Tuple); isTuple && i < tuple.Len() {
 			slot = tuple.At(i).Type()
 		}
-		s.add(slot, rhs.Pos())
+		s.add(slot)
 		s.ranges = append(s.ranges, posRange{from: rhs.Pos(), to: rhs.End()})
 	}
 }
@@ -197,7 +197,7 @@ func (s *mayReadSeeds) boxedInside(sites []facts.Conversion) {
 		}
 		after := sort.Search(len(merged), func(j int) bool { return merged[j].from > site.Site })
 		if after > 0 && site.Site < merged[after-1].to {
-			s.seeds = append(s.seeds, mayReadSeed{t: site.From, at: site.Site})
+			s.add(site.From)
 		}
 	}
 }
@@ -225,11 +225,11 @@ type mayReadWalk struct {
 	limit int
 }
 
-// counted reports whether the run's mode counts a site, from its file and build,
-// which is what lets the site start the walk.
-func (w *mayReadWalk) counted(at token.Pos) bool {
-	site := Exemption{File: w.in.Resolve.File(at), Build: w.in.Resolve.Build(at)}
-	return holdsInMode(&site, w.in.Mode)
+// counted reports whether the run's mode counts the file writing a position, from
+// the file and its build: only a counted file's syntax is read.
+func counted(in *Program, at token.Pos) bool {
+	site := Exemption{File: in.Resolve.File(at), Build: in.Resolve.Build(at)}
+	return holdsInMode(&site, in.Mode)
 }
 
 // walk records every field reachable from one type: every field of a struct, at any
