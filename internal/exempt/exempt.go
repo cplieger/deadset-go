@@ -334,6 +334,11 @@ type Computed struct {
 	// N's tree search could not read, where a class asked it to search, each of
 	// which counts as naming every function and variable of the target.
 	Unread []string
+
+	// MayRead is every field a reader the reference graph does not see may read
+	// ([mayRead]), computed where the encoding-reflection class runs. It retains
+	// nothing: the findings pass withholds a write-only finding about such a field.
+	MayRead []inventory.SymbolID
 }
 
 // Compute runs every class the detector table holds and the options do not disable,
@@ -381,7 +386,14 @@ func Compute(in *Program, detectors map[vocab.Exemption]Detector) (Computed, err
 	for _, set := range [][]Exemption{found, evidence, filled} {
 		slices.SortStableFunc(set, byEvidence)
 	}
-	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries()}, nil
+	var unseen []inventory.SymbolID
+	if _, carried := detectors[vocab.EncodingReflection]; carried && !disabled[vocab.EncodingReflection] {
+		var err error
+		if unseen, err = mayRead(in); err != nil {
+			return Computed{}, fmt.Errorf("exempt: %s: %w", vocab.EncodingReflection, err)
+		}
+	}
+	return Computed{Held: firstPerFact(found), TestEvidence: firstPerFact(evidence), Filled: firstPerFact(filled), Locals: in.locals, Arriving: in.arriving, Unread: in.unreadEntries(), MayRead: unseen}, nil
 }
 
 // recordSet is which part of [Computed] one record of a class goes to, if any.

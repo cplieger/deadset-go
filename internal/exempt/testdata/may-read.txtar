@@ -1,0 +1,145 @@
+A package whose fields only a deep reader or an encoder at the far end of an
+unfollowed result reads: values handed to reflect.DeepEqual, values boxed inside
+function literals that return an interface (a map of handlers, a literal bound to a
+variable, a value held in a local first), and values given to a named result,
+assigned in a deferred literal, returned bare or assigned from a call of two
+results. Unsent reaches no reader, and testOnly only a test compares.
+
+-- go.mod --
+module example.com/deep
+
+go 1.27.0
+-- deep.go --
+package deep
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+)
+
+// pair reaches reflect.DeepEqual as itself, through an alias and nested.
+type pair struct {
+	a []int
+	b inner
+}
+
+type inner struct{ c string }
+
+type alias = pair
+
+// boxedPair reaches reflect.DeepEqual through an explicit conversion to any, with
+// two equally spelled anonymous struct types.
+type boxedPair struct {
+	x struct{ v int }
+	y struct{ v int }
+}
+
+// self is a recursive type a deep reader walks once.
+type self struct {
+	next *self
+	seen map[string]self
+}
+
+func load(n int) pair { return pair{a: []int{n}, b: inner{c: "x"}} }
+
+// Equal compares what load and a literal build.
+func Equal() bool {
+	var a alias = load(1)
+	b := boxedPair{}
+	b.x.v, b.y.v = 1, 2
+	s := self{}
+	s.next = &s
+	s.seen = map[string]self{}
+	return reflect.DeepEqual(a, load(2)) && reflect.DeepEqual(any(b), nil) && reflect.DeepEqual(s, s)
+}
+
+// answer reaches the encoder through a handler's any result.
+type answer struct {
+	ID string `json:"id"`
+}
+
+func reply(id string) (answer, error) { return answer{ID: id}, nil }
+
+var routes = map[string]func(string) (any, error){
+	"get": func(id string) (any, error) { return reply(id) },
+}
+
+// bound reaches the encoder through a literal a variable holds.
+type bound struct{ Name string }
+
+// held reaches the encoder through a local the literal boxes first.
+type held struct{ Size int }
+
+// late reaches the encoder through a named result a deferred literal assigns.
+type late struct{ Note string }
+
+// bare reaches the encoder through a named result a bare return returns.
+type bare struct{ Kind string }
+
+// listed reaches the encoder in a slice of any a literal returns.
+type listed struct{ Row int }
+
+// pairResult reaches the encoder through a named result a call of two results
+// assigns.
+type pairResult struct{ Code int }
+
+func two() (pairResult, error) { return pairResult{Code: 1}, nil }
+
+func pairedResult() (out any, err error) {
+	out, err = two()
+	return
+}
+
+// testOnly is compared only by a test.
+type testOnly struct{ hidden int }
+
+// Unsent is boxed nowhere and compared by nothing.
+type Unsent struct{ Spare string }
+
+func lateResult() (out any) {
+	defer func() { out = late{Note: "n"} }()
+	return nil
+}
+
+func bareResult() (out any, err error) {
+	out = bare{Kind: "k"}
+	return
+}
+
+// Serve encodes every result.
+func Serve() {
+	enc := json.NewEncoder(os.Stdout)
+	out, _ := routes["get"](os.Args[0])
+	_ = enc.Encode(out)
+	make1 := func() any { return bound{Name: "b"} }
+	_ = enc.Encode(make1())
+	make2 := func() (any, error) {
+		var v any = held{Size: 1}
+		return v, nil
+	}
+	v, _ := make2()
+	_ = enc.Encode(v)
+	_ = enc.Encode(lateResult())
+	r, _ := bareResult()
+	_ = enc.Encode(r)
+	rows := func() []any { return []any{listed{Row: 1}} }
+	_ = enc.Encode(rows())
+	p, _ := pairedResult()
+	_ = enc.Encode(p)
+	u := Unsent{Spare: "s"}
+	_ = u
+}
+-- deep_test.go --
+package deep
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestOnly(t *testing.T) {
+	if !reflect.DeepEqual(testOnly{hidden: 1}, testOnly{hidden: 1}) {
+		t.Fatal("unequal")
+	}
+}

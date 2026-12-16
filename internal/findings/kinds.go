@@ -313,6 +313,12 @@ type Input struct {
 	// possible and nothing retains ([pass.capFilled]).
 	Filled map[inventory.SymbolID]bool
 
+	// MayRead is every field a reader the analysis cannot see may read: a deep
+	// comparer, or the reader of a value an unfollowed result hands on. A
+	// write-only finding about one is withheld after every other decision
+	// ([pass.withholdMayRead]).
+	MayRead map[inventory.SymbolID]bool
+
 	// Arriving is every enumerated member whose type's values may arise other
 	// than by a member's name, a decoder's or outside code's among them, which the
 	// finding about an unused member says.
@@ -502,6 +508,7 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
 	in.mint(&result)
+	in.withholdMayRead(&result)
 	return result, nil
 }
 

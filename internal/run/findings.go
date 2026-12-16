@@ -67,6 +67,7 @@ func (s *Swept) input() (*findings.Input, error) {
 		Exempt:         s.Exemptions,
 		TestEvidence:   s.testEvidence,
 		Filled:         s.filled,
+		MayRead:        s.mayRead,
 		Arriving:       s.arriving,
 		RetainedLocals: retainedLocals(s.Locals),
 		Generated:      func(path string) bool { return generated[path] },
