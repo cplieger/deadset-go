@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/cplieger/deadset-spec/v8 v8.0.0-dev.77
-	github.com/cplieger/go/filesafe v1.3.0-dev.3
+	github.com/cplieger/go/filesafe v1.3.0-dev.7
 	golang.org/x/mod v0.44.0
 	golang.org/x/tools v0.54.0
 	pgregory.net/rapid v1.3.0
