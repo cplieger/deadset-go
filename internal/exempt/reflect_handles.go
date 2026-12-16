@@ -175,8 +175,8 @@ func (w *storeWalk) variadicHandles(param *types.Var, arg ast.Expr) {
 	}
 }
 
-// rangedHandles links, for a handle's reading, each interface-typed local one range
-// clause assigns, which the stores leave unfilled: the element of a slice, an array
+// rangedHandles links, for a handle's reading, each interface-typed local or
+// parameter one range clause assigns, which the stores leave unfilled: the element of a slice, an array
 // or a map of interface values to the container, and any other handle it assigns, a
 // map key, a value received or yielded among them, to [untrackedHandle].
 func (w *storeWalk) rangedHandles(n *ast.RangeStmt) {

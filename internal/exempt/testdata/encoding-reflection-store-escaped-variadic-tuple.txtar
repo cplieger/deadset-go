@@ -1,0 +1,31 @@
+A command calls a variadic method once with a call of several results and once
+through a function value the stores do not follow, so its parameter holds more than
+the tuple gives.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type reader struct{}
+
+func (reader) check(v any, _ ...int) {
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(v))
+	println(ok)
+}
+func args() (reader, any, int) { return reader{}, struct{}{}, 0 }
+
+func main() {
+	reader.check(args())
+	var f any = reader{}.check
+	f.(func(any, ...int))(live{})
+}

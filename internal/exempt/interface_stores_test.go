@@ -1,6 +1,11 @@
 package exempt
 
 import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"slices"
 	"strings"
 	"testing"
@@ -64,6 +69,21 @@ func TestEncodingReflectionHoldsWhatAnUnfollowedPlaceMayStore(t *testing.T) {
 		// so the field nothing reads is held too: the price of a program-wide row.
 		{shape: "zero-check", held: []string{"row.ID", "row.spare"}},
 		{shape: "received-handle", held: []string{"row.Mark"}},
+		{shape: "escaped-variadic-tuple", held: []string{"live.mark"}},
+		{shape: "escaped-method-value", held: []string{"live.mark"}},
+		{shape: "retyped-pointer", held: []string{"live.mark"}},
+		{shape: "retyped-pointer-named-result", held: []string{"live.mark"}},
+		{shape: "sliced-capture", held: []string{"live.mark"}},
+		{shape: "generic-receive", held: []string{"live.mark"}},
+		{shape: "map-key", held: []string{"live.mark"}},
+		// Every caller of the function is read, so the parameter holds only what
+		// they and its own assignment store.
+		{shape: "direct-parameter", held: []string{"live.mark"}, unheld: []string{"spare.mark"}},
+		// Every call fills a variadic parameter: an element, a slice spread, or the
+		// results of a call.
+		{shape: "variadic-element", held: []string{"live.mark"}},
+		{shape: "variadic-spread", held: []string{"live.mark"}},
+		{shape: "variadic-tuple", held: []string{"live.mark"}},
 	} {
 		t.Run(test.shape, func(t *testing.T) {
 			t.Parallel()
@@ -102,4 +122,59 @@ func refIn(module, member string) string {
 		return "go://" + module + member
 	}
 	return "go://" + module + "#" + member
+}
+
+// The walk decides every kind of statement and expression go/ast declares: each is
+// a case of [storeWalk.statement] or [storeWalk.source], so a kind a newer Go adds
+// fails here until someone decides what it stores, rather than falling silently to
+// the default.
+func TestStoreWalkDecidesEveryKind(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "interface_stores.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("Setup: parse interface_stores.go: %v", err)
+	}
+	pkg, err := importer.ForCompiler(fset, "source", nil).Import("go/ast")
+	if err != nil {
+		t.Fatalf("Setup: import go/ast: %v", err)
+	}
+	for kind, decider := range map[string]string{"Stmt": "statement", "Expr": "source"} {
+		decided := decidedKinds(file, decider)
+		iface, _ := pkg.Scope().Lookup(kind).Type().Underlying().(*types.Interface)
+		for _, name := range pkg.Scope().Names() {
+			typeName, isType := pkg.Scope().Lookup(name).(*types.TypeName)
+			if !isType || !typeName.Exported() || types.IsInterface(typeName.Type()) {
+				continue
+			}
+			if types.Implements(types.NewPointer(typeName.Type()), iface) && !decided[name] {
+				t.Errorf("storeWalk.%s has no case for *ast.%s, an ast.%s", decider, name, kind)
+			}
+		}
+	}
+}
+
+// decidedKinds is the name of every go/ast type a case of the type switch in the
+// method name of storeWalk lists.
+func decidedKinds(file *ast.File, name string) map[string]bool {
+	found := make(map[string]bool)
+	for _, decl := range file.Decls {
+		fd, isFunc := decl.(*ast.FuncDecl)
+		if !isFunc || fd.Name.Name != name || fd.Recv == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if clause, isCase := n.(*ast.CaseClause); isCase {
+				for _, listed := range clause.List {
+					if star, isStar := listed.(*ast.StarExpr); isStar {
+						if sel, isSelector := star.X.(*ast.SelectorExpr); isSelector {
+							found[sel.Sel.Name] = true
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	return found
 }

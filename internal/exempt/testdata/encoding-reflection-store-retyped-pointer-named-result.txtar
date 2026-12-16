@@ -1,0 +1,30 @@
+A command returns a named result a deferred function assigns from a field
+written through a pointer converted to another struct type.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type box struct{ V any }
+type twin struct{ V any }
+
+func read() (v any) {
+	b := box{V: struct{}{}}
+	(*twin)(&b).V = live{}
+	defer func() { v = b.V }()
+	return
+}
+func main() {
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(read()))
+	println(ok)
+}

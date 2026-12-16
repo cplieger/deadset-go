@@ -2,6 +2,7 @@ package exempt
 
 import (
 	"cmp"
+	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -70,26 +71,32 @@ type storedTypes struct {
 	handleFrom map[storeNode][]storeNode
 	handled    map[storeNode]heldHandles
 
-	// linked is whether [storedTypes.link] has run.
-	linked bool
+	// linked is whether [storedTypes.link] has run, and everyOpen whether the walk
+	// met code that may write any place: a statement of a kind it does not know, or
+	// a pointer made from an unsafe.Pointer to a type holding interface values.
+	linked    bool
+	everyOpen bool
 }
 
-// openNode is the node of every value the stores do not follow: an operand the walk
-// does not model, a result of a function the program does not declare, what a call
-// through a function value the analysis cannot resolve returns, a parameter of a
-// function literal, an interface-typed variable whose address is taken. A node it
-// reaches may hold any value, so a reflective reading of it reaches every type
-// ([storeSet.open]).
+// openNode stands for the writes the walk does not read: [storeWalk.source] gives it
+// for an operand the walk does not model, and [storedTypes.openUnseenWriters] and
+// the walk link it into each place code the walk does not read may write. A node it
+// reaches may hold a value no store records, so a reflective reading of it reaches
+// every type ([storeSet.open]).
 var openNode = storeNode{at: token.Position{Filename: "<open>"}, param: placeNode}
 
 // panicked is the node of every value the program panics with, which a call of
 // recover returns.
 var panicked = storeNode{at: token.Position{Filename: "<panic>"}, param: placeNode}
 
-// The builtins that hand a value from a panic to a deferred call.
+// The builtins that hand a value from a panic to a deferred call, that build an
+// empty value, and that copy elements between containers.
 const (
 	builtinPanic   = "panic"
 	builtinRecover = "recover"
+	builtinMake    = "make"
+	builtinNew     = "new"
+	builtinCopy    = "copy"
 )
 
 // storeSet is what one node holds: the concrete types stored in it or in a node it
@@ -152,7 +159,256 @@ func (s *storedTypes) link(in *Program) {
 	s.linkIndirect()
 	named, generic := programNamedTypes(in)
 	s.linkImplementations(in.Facts.Readings(), named, generic)
+	s.openUnseenWriters(in, slices.Concat(named, generic))
 	s.linked = true
+}
+
+// openUnseenWriters leaves open every place code the walk does not read may write,
+// by the closed list of ways Go lets such code reach one: a dynamic call, which may
+// reach a function used as a value or a method of a type converted to an interface,
+// reflection on a converted value ([storeWalk.openSettable]) and another module
+// ([storeWalk.openPublished]). The walk opens the rest where it reads them: an address
+// taken, a container boxed, sliced, sent or handed on, and a conversion.
+func (s *storedTypes) openUnseenWriters(in *Program, named []*types.Named) {
+	w := &storeWalk{storedTypes: s}
+	for fn := range s.valued {
+		w.openParameters(fn)
+	}
+	settable := make(map[string]bool)
+	for i := range in.allConversions {
+		from := in.allConversions[i].From
+		if types.IsInterface(from) {
+			continue
+		}
+		for _, fn := range methodsOf(from) {
+			w.openParameters(fn)
+		}
+		w.openSettable(from, false, settable)
+	}
+	w.openPublished(in, named)
+}
+
+// openPublished leaves open what another module may write in a package it may
+// import: each parameter of an exported function or method, and each exported
+// variable and exported field of an exported struct type, holding interface values.
+func (w *storeWalk) openPublished(in *Program, named []*types.Named) {
+	for _, p := range in.Facts.Program() {
+		if p.Types != nil && published(p.Types) {
+			w.openPublishedScope(p.Types.Scope())
+		}
+	}
+	for _, t := range named {
+		if t.Obj().Pkg() != nil && published(t.Obj().Pkg()) && t.Obj().Exported() {
+			w.openPublishedType(t)
+		}
+	}
+}
+
+// openPublishedScope is [storeWalk.openPublished] for the functions and variables
+// of one package.
+func (w *storeWalk) openPublishedScope(scope *types.Scope) {
+	for _, name := range scope.Names() {
+		switch obj := scope.Lookup(name).(type) {
+		case *types.Func:
+			if obj.Exported() {
+				w.openParameters(obj)
+			}
+		case *types.Var:
+			if obj.Exported() && holdsInterface(obj.Type()) {
+				w.link(storeNode{at: w.sites.of(obj), param: placeNode}, openNode)
+			}
+		}
+	}
+}
+
+// openPublishedType is [storeWalk.openPublished] for the methods and fields of one
+// exported type.
+func (w *storeWalk) openPublishedType(t *types.Named) {
+	for fn := range t.Methods() {
+		if fn.Exported() {
+			w.openParameters(fn)
+		}
+	}
+	st, isStruct := t.Underlying().(*types.Struct)
+	if !isStruct {
+		return
+	}
+	for field := range st.Fields() {
+		if field.Exported() && holdsInterface(field.Type()) {
+			w.link(w.field(field), openNode)
+		}
+	}
+}
+
+// published reports whether another module may import pkg: it is no command and
+// no internal package.
+func published(pkg *types.Package) bool {
+	return pkg.Name() != "main" && !slices.Contains(strings.Split(pkg.Path(), "/"), "internal")
+}
+
+// methodsOf is every method a value of type t, or a pointer to it, has, promoted
+// ones included.
+func methodsOf(t types.Type) []*types.Func {
+	if _, isPointer := types.Unalias(t).Underlying().(*types.Pointer); !isPointer {
+		t = types.NewPointer(t)
+	}
+	set := types.NewMethodSet(t)
+	found := make([]*types.Func, 0, set.Len())
+	for selection := range set.Methods() {
+		if fn, isFunc := selection.Obj().(*types.Func); isFunc {
+			found = append(found, fn)
+		}
+	}
+	return found
+}
+
+// openParameters leaves open each parameter of fn that holds interface values.
+func (w *storeWalk) openParameters(fn *types.Func) {
+	params := fn.Signature().Params()
+	for i := range params.Len() {
+		switch {
+		case !holdsInterface(params.At(i).Type()):
+			continue
+		case fn.Signature().Variadic() && i == params.Len()-1:
+			w.link(storeNode{at: w.sites.of(params.At(i)), param: placeNode}, openNode)
+			continue
+		}
+		w.link(storeNode{at: w.sites.of(fn), param: i}, openNode)
+		w.link(storeNode{at: w.sites.of(fn.Origin()), param: i}, openNode)
+	}
+}
+
+// openSettable leaves open each field holding interface values that code handed a
+// value of type t can set through reflection: every one of a struct reached through
+// a pointer or a slice element, or held by value in one, and every container field,
+// whose elements are settable wherever the container is reached. addressable is
+// whether a struct reached is; seen holds each type and state walked.
+func (w *storeWalk) openSettable(t types.Type, addressable bool, seen map[string]bool) {
+	key := fmt.Sprint(addressable, w.sites.identity(t))
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	switch u := types.Unalias(t).Underlying().(type) {
+	case *types.Pointer:
+		w.openSettable(u.Elem(), true, seen)
+	case *types.Slice:
+		w.openSettable(u.Elem(), true, seen)
+	case *types.Array:
+		w.openSettable(u.Elem(), addressable, seen)
+	case *types.Map:
+		w.openSettable(u.Elem(), false, seen)
+	case *types.Struct:
+		for field := range u.Fields() {
+			if addressable && holdsInterface(field.Type()) || holdsInterfaceElements(field.Type()) {
+				w.link(w.field(field), openNode)
+			}
+			w.openSettable(field.Type(), addressable, seen)
+		}
+	}
+}
+
+// declares reports whether the program declares fn, whose body the walk reads.
+func (w *storeWalk) declares(fn *types.Func) bool {
+	return fn.Pkg() != nil && w.own[fn.Pkg().Path()]
+}
+
+// escapes leaves open the container one expression names, whose value reaches a
+// place the walk does not follow, which may write its elements.
+func (w *storeWalk) escapes(value ast.Expr) {
+	if t := w.info.TypeOf(value); t != nil && holdsInterfaceElements(t) {
+		w.openTargets(value)
+	}
+}
+
+// conversion joins the places one conversion lets a write reach under another type:
+// the fields of two struct types it converts between, through pointers or not, hold
+// the same values. A pointer it makes from an unsafe.Pointer may point to any place,
+// so where it points to a type holding interface values every place is left open.
+func (w *storeWalk) conversion(call *ast.CallExpr) {
+	fun, known := w.info.Types[call.Fun]
+	if !known || !fun.IsType() || len(call.Args) != 1 {
+		return
+	}
+	from := w.info.TypeOf(call.Args[0])
+	if from == nil {
+		return
+	}
+	if basic, isBasic := types.Unalias(from).Underlying().(*types.Basic); isBasic && basic.Kind() == types.UnsafePointer {
+		if holdsInterfaceWithin(fun.Type, make(map[types.Type]bool)) {
+			w.everyOpen = true
+		}
+		return
+	}
+	w.joinTypes(baseOf(from), baseOf(fun.Type))
+}
+
+// baseOf is the underlying type t points to through any pointers, or t's own.
+func baseOf(t types.Type) types.Type {
+	for {
+		pointer, isPointer := types.Unalias(t).Underlying().(*types.Pointer)
+		if !isPointer {
+			return types.Unalias(t).Underlying()
+		}
+		t = pointer.Elem()
+	}
+}
+
+// joinTypes links, both ways, each pair of fields holding interface values that two
+// identical types a conversion joins declare apart: the fields of two struct types,
+// and of struct types with no name they hold, at any depth. A defined type is one
+// declaration on both sides.
+func (w *storeWalk) joinTypes(a, b types.Type) {
+	switch ua := types.Unalias(a).(type) {
+	case *types.Struct:
+		ub, isStruct := types.Unalias(b).(*types.Struct)
+		if !isStruct || ua == ub || ua.NumFields() != ub.NumFields() {
+			return
+		}
+		for i := range ua.NumFields() {
+			fa, fb := ua.Field(i), ub.Field(i)
+			if holdsInterface(fa.Type()) {
+				w.share(w.field(fa), w.field(fb))
+			}
+			w.joinTypes(fa.Type(), fb.Type())
+		}
+	case *types.Map:
+		if ub, isMap := types.Unalias(b).(*types.Map); isMap {
+			w.joinTypes(ua.Key(), ub.Key())
+			w.joinTypes(ua.Elem(), ub.Elem())
+		}
+	case interface{ Elem() types.Type }: // a pointer, slice, array or channel
+		if ub, has := types.Unalias(b).(interface{ Elem() types.Type }); has {
+			w.joinTypes(ua.Elem(), ub.Elem())
+		}
+	}
+}
+
+// holdsInterfaceWithin reports whether a value of type t holds an interface value at
+// any depth, through fields, elements and pointers; seen holds the defined types
+// walked.
+func holdsInterfaceWithin(t types.Type, seen map[types.Type]bool) bool {
+	if named, isNamed := types.Unalias(t).(*types.Named); isNamed {
+		if seen[named] {
+			return false
+		}
+		seen[named] = true
+	}
+	switch u := types.Unalias(t).Underlying().(type) {
+	case *types.Interface:
+		return true
+	case *types.Struct:
+		for field := range u.Fields() {
+			if holdsInterfaceWithin(field.Type(), seen) {
+				return true
+			}
+		}
+	case *types.Map:
+		return holdsInterfaceWithin(u.Key(), seen) || holdsInterfaceWithin(u.Elem(), seen)
+	case interface{ Elem() types.Type }:
+		return holdsInterfaceWithin(u.Elem(), seen)
+	}
+	return false
 }
 
 func isAbstract(fn *types.Func) bool {
@@ -176,7 +432,6 @@ func (s *storedTypes) linkImplementations(readings *facts.Readings, named, gener
 	}
 }
 
-// linkMethod is [storedTypes.linkImplementations] for one method of iface.
 func (w *storeWalk) linkMethod(readings *facts.Readings, method *types.Func, iface *types.Interface, named, generic []*types.Named) {
 	results := method.Signature().Results()
 	for i := range results.Len() {
@@ -408,7 +663,7 @@ func (s *storedTypes) solve(n storeNode) storeSet {
 	if held, known := s.memo[n]; known {
 		return held
 	}
-	var found storeSet
+	found := storeSet{open: s.everyOpen}
 	keys := make(map[string]bool)
 	seen := map[storeNode]bool{n: true}
 	queue := []storeNode{n}
@@ -508,15 +763,54 @@ func holdsInterfaceElements(t types.Type) bool {
 // function.
 func (w *storeWalk) visit(n ast.Node, stack []ast.Node) {
 	switch n := n.(type) {
-	case *ast.CompositeLit:
-		w.compositeLit(n)
-	case *ast.AssignStmt:
-		w.assign(n)
+	case ast.Stmt:
+		w.statement(n, stack)
+	case ast.Expr:
+		w.expression(n, stack)
 	case *ast.ValueSpec:
 		w.valueSpec(n)
+	}
+}
+
+// statement reads the stores one statement makes, decided for every kind of
+// statement: a kind that stores nothing of its own leaves the walk to its parts,
+// and a kind the walk does not know leaves every place open
+// ([TestStoreWalkDecidesEveryKind] holds the cases to the kinds go/ast declares).
+func (w *storeWalk) statement(n ast.Stmt, stack []ast.Node) {
+	switch n := n.(type) {
+	case *ast.AssignStmt:
+		w.assign(n)
+	case *ast.ReturnStmt:
+		w.returned(n, innermostLiteral(stack))
+	case *ast.RangeStmt:
+		w.rangedHandles(n)
+		w.openTargets(n.Key, n.Value)
+	case *ast.CaseClause:
+		w.openImplicit(n)
+	case *ast.SendStmt:
+		w.escapes(n.Value)
+	case *ast.DeclStmt, *ast.EmptyStmt, *ast.LabeledStmt, *ast.ExprStmt, *ast.IncDecStmt,
+		*ast.GoStmt, *ast.DeferStmt, *ast.BranchStmt, *ast.BlockStmt, *ast.IfStmt,
+		*ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.CommClause, *ast.SelectStmt, *ast.ForStmt:
+	case *ast.BadStmt:
+		w.everyOpen = true
+	default:
+		w.everyOpen = true
+	}
+}
+
+// expression reads the stores one expression makes and the places it lets code the
+// walk does not read write to: the address of a place taken, by the operator or by a
+// call of a method with a pointer receiver, and a slice of a container, which shares
+// its backing array.
+func (w *storeWalk) expression(n ast.Expr, stack []ast.Node) {
+	switch n := n.(type) {
+	case *ast.CompositeLit:
+		w.compositeLit(n)
 	case *ast.CallExpr:
 		w.call(n)
 		w.callResults(n)
+		w.conversion(n)
 		if name := calleeIdent(n.Fun); name != nil {
 			w.called[name] = true
 		}
@@ -526,18 +820,29 @@ func (w *storeWalk) visit(n ast.Node, stack []ast.Node) {
 		if fn, isFunc := w.info.Uses[n].(*types.Func); isFunc && !w.called[n] {
 			w.valued[fn] = true
 		}
-	case *ast.ReturnStmt:
-		w.returned(n, innermostLiteral(stack))
-	case *ast.RangeStmt:
-		w.rangedHandles(n)
-		w.openTargets(n.Key, n.Value)
-	case *ast.CaseClause:
-		w.openImplicit(n)
 	case *ast.UnaryExpr:
 		if n.Op == token.AND {
 			w.openTargets(n.X)
 		}
+	case *ast.SelectorExpr:
+		if selection := w.info.Selections[n]; selection != nil && addressesOperand(selection, w.info.TypeOf(n.X)) {
+			w.openTargets(n.X)
+		}
+	case *ast.SliceExpr:
+		w.openTargets(n.X)
 	}
+}
+
+// addressesOperand reports whether a method selection on an operand of type t takes
+// the operand's address: a method with a pointer receiver selected on a value.
+func addressesOperand(selection *types.Selection, t types.Type) bool {
+	fn, isFunc := selection.Obj().(*types.Func)
+	if !isFunc || selection.Kind() == types.FieldVal || t == nil {
+		return false
+	}
+	_, pointerReceiver := fn.Signature().Recv().Type().(*types.Pointer)
+	_, pointerOperand := types.Unalias(t).Underlying().(*types.Pointer)
+	return pointerReceiver && !pointerOperand
 }
 
 // innermostLiteral is the function literal nearest above a node, nil where none is.
@@ -667,7 +972,7 @@ func (w *storeWalk) tupleOf(expr ast.Expr, n int) (*types.Tuple, []storeNode, bo
 func (w *storeWalk) storeResult(node storeNode, t, result types.Type, from storeNode) {
 	switch {
 	case holdsInterfaceElements(t):
-		w.link(node, from)
+		w.share(node, from)
 	case types.IsInterface(result):
 		w.link(node, from)
 	case holdsInterfaceElements(result):
@@ -723,18 +1028,22 @@ func (w *storeWalk) fromCall(lhs []ast.Expr, rhs ast.Expr) {
 
 // target is the node one assignment's left side stores into, with its type, where it
 // holds interface values: an interface-typed variable or parameter, whose node the
-// reads of the parameter read too and which is left open, a place, or an index of a
-// container of interface values, whose element the type is.
+// reads of the parameter read too, a package's variable it qualifies, a place, or an
+// index of a container of interface values, whose element the type is. A write to
+// any other place, through a pointer or into a container no place names, reaches
+// what only an expression [storeWalk.source] reads as open names.
 func (w *storeWalk) target(lhs ast.Expr) (storeNode, types.Type, bool) {
 	if node, isLocal := w.local(lhs); isLocal {
 		return node, w.info.TypeOf(lhs), true
 	}
 	if v := parameterNamed(w.info, lhs); v != nil && types.IsInterface(v.Type()) {
 		if node, isParam := w.parameter(v); isParam {
-			// A caller the stores do not resolve may pass any value, so a store
-			// here is a part of what the parameter holds.
-			w.link(node, openNode)
 			return node, v.Type(), true
+		}
+	}
+	if sel, isSelector := ast.Unparen(lhs).(*ast.SelectorExpr); isSelector && w.info.Selections[sel] == nil {
+		if v, isVar := w.info.Uses[sel.Sel].(*types.Var); isVar && holdsInterface(v.Type()) {
+			return storeNode{at: w.sites.of(v), param: placeNode}, v.Type(), true
 		}
 	}
 	if index, indexed := ast.Unparen(lhs).(*ast.IndexExpr); indexed {
@@ -994,12 +1303,14 @@ func (w *storeWalk) storeInto(node storeNode, t types.Type, value ast.Expr) {
 }
 
 // fill reads one container value stored in a place holding interface elements: a
-// literal, a field or a variable it copies, and the operands of append onto one.
+// literal, a field or a variable it copies, and the operands of append onto one. The
+// two places then share the container's elements, so each holds what is written
+// through the other.
 func (w *storeWalk) fill(node storeNode, value ast.Expr) {
 	call, isCall := ast.Unparen(value).(*ast.CallExpr)
 	if !isCall || !isAppend(w.info, call) {
 		if source, carries := w.carrier(value); carries {
-			w.link(node, source)
+			w.share(node, source)
 		}
 		return
 	}
@@ -1015,27 +1326,101 @@ func (w *storeWalk) fill(node storeNode, value ast.Expr) {
 	}
 }
 
-// carrier is the node whose values one expression of a type holding interface
-// elements carries: a composite literal, a field, a variable, or the one result of a
-// call other than append, which [storeWalk.fill] reads operand by operand.
+// carrier is [storeWalk.source] for an expression of a type holding interface
+// elements.
 func (w *storeWalk) carrier(expr ast.Expr) (storeNode, bool) {
+	if t := w.info.TypeOf(expr); t == nil || !holdsInterfaceElements(t) {
+		return storeNode{}, false
+	}
+	return w.source(expr)
+}
+
+// source is the node whose values one expression carries into a place, decided for
+// every kind of expression: a variable, a field, a composite literal holding
+// interface elements and a call's one result are followed, an expression that holds
+// no stored value carries none, and any other carries [openNode], which a kind the
+// walk does not know carries too ([TestStoreWalkDecidesEveryKind] holds the cases to
+// the kinds go/ast declares).
+func (w *storeWalk) source(expr ast.Expr) (storeNode, bool) {
 	switch e := ast.Unparen(expr).(type) {
+	case *ast.Ident:
+		return w.named(e)
+	case *ast.SelectorExpr:
+		if node, isField := w.fieldRead(e); isField {
+			return node, true
+		}
+		if _, isVar := w.info.Uses[e.Sel].(*types.Var); isVar {
+			return openNode, true
+		}
+		return storeNode{}, false
 	case *ast.CompositeLit:
 		if t := w.info.TypeOf(e); t != nil && holdsInterfaceElements(t) {
 			return w.literal(e), true
 		}
 		return storeNode{}, false
 	case *ast.CallExpr:
-		t := w.info.TypeOf(e)
-		if t == nil || !holdsInterfaceElements(t) || isAppend(w.info, e) {
+		return w.callSource(e)
+	case *ast.BasicLit, *ast.FuncLit, *ast.BinaryExpr:
+		return storeNode{}, false
+	case *ast.UnaryExpr:
+		if e.Op == token.AND {
 			return storeNode{}, false
 		}
-		if results, held := w.resultsOf(e); held && len(results) == 1 {
-			return results[0], true
-		}
+		return openNode, true
+	case *ast.IndexExpr, *ast.IndexListExpr, *ast.SliceExpr, *ast.StarExpr, *ast.TypeAssertExpr,
+		*ast.KeyValueExpr, *ast.ParenExpr, *ast.Ellipsis, *ast.BadExpr, *ast.ArrayType,
+		*ast.StructType, *ast.FuncType, *ast.InterfaceType, *ast.MapType, *ast.ChanType:
+		return openNode, true
+	}
+	return openNode, true
+}
+
+// named is [storeWalk.source] for a name: the node of the variable or parameter it
+// names, the variadic parameter of the enclosing function included, [openNode] for a
+// parameter the walk binds no node to (a receiver, a variadic one of a literal) and
+// for a variable of another module, and none for a constant, a function, a type or
+// nil.
+func (w *storeWalk) named(id *ast.Ident) (storeNode, bool) {
+	v, isVar := w.info.ObjectOf(id).(*types.Var)
+	if !isVar {
 		return storeNode{}, false
 	}
-	return w.container(expr)
+	if node, isParam := w.parameter(v); isParam {
+		return node, true
+	}
+	if w.variadic(v) {
+		return storeNode{at: w.sites.of(v), param: placeNode}, true
+	}
+	switch v.Kind() {
+	case types.LocalVar, types.ResultVar:
+		return storeNode{at: w.sites.of(v), param: placeNode}, true
+	case types.PackageVar:
+		if v.Pkg() != nil && w.own[v.Pkg().Path()] {
+			return storeNode{at: w.sites.of(v), param: placeNode}, true
+		}
+	}
+	return openNode, true
+}
+
+// callSource is [storeWalk.source] for a call: what a conversion converts, a node
+// append fills, none for make and new, which build an empty value, and the one
+// result of any other call.
+func (w *storeWalk) callSource(call *ast.CallExpr) (storeNode, bool) {
+	if fun, known := w.info.Types[call.Fun]; known && fun.IsType() && len(call.Args) == 1 {
+		return w.source(call.Args[0])
+	}
+	switch {
+	case isAppend(w.info, call):
+		node := storeNode{at: w.sites.position(call.Lparen), param: placeNode}
+		w.fill(node, call)
+		return node, true
+	case callsBuiltin(w.info, call, builtinMake), callsBuiltin(w.info, call, builtinNew):
+		return storeNode{}, false
+	}
+	if results, held := w.resultsOf(call); held && len(results) == 1 {
+		return results[0], true
+	}
+	return openNode, true
 }
 
 // container is the node of one place holding interface elements an expression names.
@@ -1110,6 +1495,16 @@ func (w *storeWalk) parameter(v *types.Var) (storeNode, bool) {
 	return node, bound
 }
 
+// variadic reports whether v is the variadic parameter of the enclosing function,
+// whose node every call fills with what it passes for it ([storeWalk.arguments]).
+func (w *storeWalk) variadic(v *types.Var) bool {
+	if w.fn == nil || v == nil || !w.fn.Signature().Variadic() {
+		return false
+	}
+	params := w.fn.Signature().Params()
+	return params.At(params.Len()-1) == v
+}
+
 // declaredParameter is [storeWalk.parameter] for the enclosing function alone.
 func (w *storeWalk) declaredParameter(v *types.Var) (storeNode, bool) {
 	if w.fn == nil || v == nil {
@@ -1171,7 +1566,7 @@ func (w *storeWalk) valueOf(expr ast.Expr) storedValue {
 		return held
 	}
 	held := w.storedValueOf(expr, t)
-	if (held.from == nil || *held.from == openNode) && carriesHandle(t) {
+	if (held.from == nil || *held.from == openNode) && holdsHandles(t) {
 		untracked := untrackedHandle
 		held.from = &untracked
 	}
@@ -1181,31 +1576,17 @@ func (w *storeWalk) valueOf(expr ast.Expr) storedValue {
 // storedValueOf is [storeWalk.valueOf] for an expression of type t no call of reflect
 // makes.
 func (w *storeWalk) storedValueOf(expr ast.Expr, t types.Type) storedValue {
+	var held storedValue
 	if _, isParam := types.Unalias(t).(*types.TypeParam); isParam || !types.IsInterface(t) {
-		if node, carries := w.carrier(expr); carries {
-			return storedValue{concrete: t, from: &node}
-		}
-		if node, named := w.parameter(parameterNamed(w.info, expr)); isParam && named {
-			return storedValue{concrete: t, from: &node}
-		}
-		return storedValue{concrete: t}
-	}
-	if node, isParam := w.parameter(parameterNamed(w.info, expr)); isParam {
-		return storedValue{from: &node}
-	}
-	if node, isLocal := w.local(expr); isLocal {
-		return storedValue{from: &node}
-	}
-	if call, isCall := ast.Unparen(expr).(*ast.CallExpr); isCall {
-		if results, held := w.resultsOf(call); held && len(results) == 1 {
-			return storedValue{from: &results[0]}
+		held.concrete = t
+		if !isParam && !holdsInterfaceElements(t) {
+			return held
 		}
 	}
-	if node, isField := w.fieldRead(expr); isField {
-		return storedValue{from: &node}
+	if node, carries := w.source(expr); carries {
+		held.from = &node
 	}
-	open := openNode
-	return storedValue{from: &open}
+	return held
 }
 
 // unconverted is expr without the conversions to an interface type around it, which
@@ -1243,7 +1624,9 @@ func (w *storeWalk) fieldRead(expr ast.Expr) (storeNode, bool) {
 }
 
 // store records one value stored in a node. A value of an unnamed basic type carries
-// no member, so it is not kept.
+// no member, so it is not kept. A container stored in an interface is left open: an
+// assertion on the interface, or reflection on it, can write its elements where the
+// walk does not follow.
 func (w *storeWalk) store(node storeNode, value storedValue) {
 	if value.concrete != nil {
 		if _, basic := types.Unalias(value.concrete).(*types.Basic); !basic {
@@ -1252,6 +1635,18 @@ func (w *storeWalk) store(node storeNode, value storedValue) {
 	}
 	if value.from != nil {
 		w.link(node, *value.from)
+		if value.concrete != nil && holdsInterfaceElements(value.concrete) {
+			w.link(*value.from, openNode)
+		}
+	}
+}
+
+// share records that two places hold one container, so each holds what is written
+// through the other; [openNode] holds what it holds already.
+func (w *storeWalk) share(node, source storeNode) {
+	w.link(node, source)
+	if source != openNode {
+		w.link(source, node)
 	}
 }
 
@@ -1263,22 +1658,35 @@ func (w *storeWalk) link(node, source storeNode) {
 }
 
 // call records what one call passes for every parameter of its callee that is an
-// interface or holds interface elements, other than a variadic one: of each function
-// the call reaches ([facts.Callees.Of]), and of a variable it calls through, whose
-// nodes hold the parameters of a function literal the variable is given
-// ([storeWalk.bindLiteral]).
+// interface or holds interface elements: of each function the call reaches
+// ([facts.Callees.Of]), and of a variable it calls through, whose nodes hold the
+// parameters of a function literal the variable is given ([storeWalk.bindLiteral]).
+// A call of copy fills its destination from its source, and a container handed to a
+// function the program does not declare is left open.
 func (w *storeWalk) call(call *ast.CallExpr) {
-	if callsBuiltin(w.info, call, builtinPanic) && len(call.Args) == 1 {
+	switch {
+	case callsBuiltin(w.info, call, builtinPanic) && len(call.Args) == 1:
 		w.panics(call)
+		return
+	case callsBuiltin(w.info, call, builtinCopy) && len(call.Args) == 2:
+		if dst, holds := w.carrier(call.Args[0]); holds {
+			w.fill(dst, call.Args[1])
+		}
 		return
 	}
 	if lit, inPlace := ast.Unparen(call.Fun).(*ast.FuncLit); inPlace {
 		w.literalArguments(call, lit)
 		return
 	}
-	callees, _ := w.callees.Of(w.info, call)
+	callees, dynamic := w.callees.Of(w.info, call)
 	for _, callee := range callees {
 		w.arguments(call, callee.Fn.Signature(), callee.Fn, callee.Shift)
+	}
+	if dynamic || slices.ContainsFunc(callees, func(c facts.Callee) bool { return !w.declares(c.Fn) }) {
+		// Code the walk does not read may write the elements of a container it is handed.
+		for _, arg := range call.Args {
+			w.escapes(arg)
+		}
 	}
 	if v, isVar := resolveObject(w.info, call.Fun).(*types.Var); isVar && !v.IsField() {
 		if sig, isFunc := types.Unalias(v.Type()).Underlying().(*types.Signature); isFunc {
@@ -1369,6 +1777,9 @@ func (w *storeWalk) spread(call *ast.CallExpr, sig *types.Signature, shift int, 
 func (w *storeWalk) arguments(call *ast.CallExpr, sig *types.Signature, callee types.Object, shift int) {
 	w.spread(call, sig, shift, func(at int) storeNode { return storeNode{at: w.sites.of(callee), param: at} })
 	last := sig.Params().Len() - 1
+	if sig.Variadic() && len(call.Args) == 1 && isTuple(w.info.TypeOf(call.Args[0])) {
+		w.variadicArgument(call, sig.Params().At(last), call.Args[0])
+	}
 	for i, arg := range call.Args {
 		if i < shift {
 			continue
@@ -1376,6 +1787,7 @@ func (w *storeWalk) arguments(call *ast.CallExpr, sig *types.Signature, callee t
 		at, supplies := parameterAt(sig, i-shift)
 		if supplies && sig.Variadic() && at == last {
 			w.variadicHandles(sig.Params().At(last), arg)
+			w.variadicArgument(call, sig.Params().At(last), arg)
 		}
 		if !supplies || (sig.Variadic() && at == last) {
 			continue
@@ -1385,6 +1797,31 @@ func (w *storeWalk) arguments(call *ast.CallExpr, sig *types.Signature, callee t
 			w.storeInto(storeNode{at: w.sites.of(callee), param: at}, t, arg)
 		}
 	}
+}
+
+// variadicArgument records what one argument for a variadic parameter passes into
+// the parameter's node, which holds the elements of the slice the callee is given:
+// the slice itself where the call spreads one, and the element otherwise. A call of
+// several results the call is given whole leaves the parameter open.
+func (w *storeWalk) variadicArgument(call *ast.CallExpr, param *types.Var, arg ast.Expr) {
+	if !holdsInterface(param.Type()) {
+		return
+	}
+	node := storeNode{at: w.sites.of(param), param: placeNode}
+	switch {
+	case len(call.Args) == 1 && isTuple(w.info.TypeOf(arg)):
+		w.link(node, openNode)
+	case call.Ellipsis.IsValid():
+		w.fill(node, arg)
+	default:
+		w.store(node, w.valueOf(arg))
+	}
+}
+
+// isTuple reports whether t is the type of a call of several results.
+func isTuple(t types.Type) bool {
+	_, is := t.(*types.Tuple)
+	return is
 }
 
 // calleeIdent is the identifier one call's callee expression names it by: the name

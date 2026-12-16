@@ -1,0 +1,30 @@
+A command calls a method directly and also hands its method value to a function
+that calls it, so the parameter holds what that call passes too.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type reader struct{}
+
+func echo(v any) any { return v }
+func (reader) check(v any) {
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(echo(v)))
+	println(ok)
+}
+func invoke(f func(any)) { f(live{}) }
+
+func main() {
+	reader{}.check(struct{}{})
+	invoke(reader{}.check)
+}

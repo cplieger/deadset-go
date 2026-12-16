@@ -334,13 +334,11 @@ func (f *encodingFlow) keepEveryMethod(reached []*types.Named, site *evidence, d
 
 // reflectReach is every defined type reachable from the operands' static types,
 // closed over every field, element, map key and value, and at an interface-typed
-// field or operand every type the program stores there ([storedTypes]); a type
-// parameter stands for each type argument it is instantiated with. Where the
-// stores do not cover a position, or it may hold a value they do not follow
-// ([openNode]), every defined type of the program is reachable,
-// and so it is from an operand of a type parameter's type, because the stores do
-// not record every argument a caller passes for it. An exact origin reaches its own
-// type, and nothing where that is an interface.
+// field or operand every type the program stores there ([storedTypes]), a type
+// parameter standing for each type argument it is instantiated with. Where the
+// stores record nothing or the place is open ([openNode]), or the operand is of a
+// type parameter's type, every defined type of the program is reachable. An exact
+// origin reaches its own type, and nothing where that is an interface.
 func (f *encodingFlow) reflectReach(origins []reflectOrigin) []*types.Named {
 	r := &reachWalk{f: f, seen: make(map[string]bool)}
 	for _, o := range origins {
@@ -442,7 +440,8 @@ func (r *reachWalk) step(t types.Type, covered bool) {
 	case *types.Struct:
 		r.fields(u)
 	case *types.Map:
-		r.queue = append(r.queue, reachItem{t: u.Key(), covered: covered}, reachItem{t: u.Elem(), covered: covered})
+		// A store set records a map's values, never its keys.
+		r.queue = append(r.queue, reachItem{t: u.Key()}, reachItem{t: u.Elem(), covered: covered})
 	case interface{ Elem() types.Type }: // a pointer, slice, array or channel
 		r.queue = append(r.queue, reachItem{t: u.Elem(), covered: covered})
 	}

@@ -1,0 +1,25 @@
+A function literal assigns a captured slice from a slice expression of another
+container, and the command reads an element through reflection.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+func main() {
+	source := []any{live{}}
+	captured := []any{struct{}{}}
+	func() { captured = source[:] }()
+	b := struct{ V []any }{captured}
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(b).Field(0).Index(0).Elem())
+	println(ok)
+}

@@ -1,0 +1,29 @@
+A generic function boxes a value it receives from a channel of a type parameter
+and asserts an interface on it through reflection.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live[T any] struct{}
+
+func (live[T]) mark() {}
+
+func check[U any](ch chan U) {
+	v := any(<-ch)
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(v))
+	println(ok)
+}
+func forward[T any](ch chan live[T]) { check[live[T]](ch) }
+
+func main() {
+	ch := make(chan live[int], 1)
+	ch <- live[int]{}
+	forward[int](ch)
+}

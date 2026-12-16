@@ -1,0 +1,26 @@
+A command stores a value as the key of a map held in a field and asserts an
+interface on each key through reflection.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type index struct{ M map[any]any }
+
+func main() {
+	b := index{M: map[any]any{live{}: struct{}{}}}
+	for _, k := range reflect.ValueOf(b).Field(0).MapKeys() {
+		_, ok := reflect.TypeAssert[marker](k)
+		println(ok)
+	}
+}

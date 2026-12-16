@@ -1,0 +1,31 @@
+A function asserts an interface through reflection on what its variadic parameter
+holds, and its one call passes it the results of another call.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type spare struct{}
+
+func (spare) mark() {}
+
+func check(vs ...any) {
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(vs).Index(0))
+	println(ok)
+}
+
+func pair() (any, any) { return live{}, nil }
+
+func main() {
+	check(pair())
+}

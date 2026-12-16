@@ -1,0 +1,29 @@
+A command writes a field through a pointer converted to another struct type, and
+reads it through the original type.
+
+-- go.mod --
+module example.com/sg
+
+go 1.27.0
+-- main.go --
+package main
+
+import "reflect"
+
+type marker interface{ mark() }
+type live struct{}
+
+func (live) mark() {}
+
+type box struct{ V any }
+type twin struct{ V any }
+
+func read() any {
+	b := box{V: struct{}{}}
+	(*twin)(&b).V = live{}
+	return b.V
+}
+func main() {
+	_, ok := reflect.TypeAssert[marker](reflect.ValueOf(read()))
+	println(ok)
+}
