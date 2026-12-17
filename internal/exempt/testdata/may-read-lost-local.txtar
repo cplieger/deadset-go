@@ -1,0 +1,42 @@
+A package that ranges over a type parameter whose constraint holds a channel and a
+receive-only channel, which has no single underlying type, into a local of type any
+inside a function literal that returns it, so the pass cannot tell the type of the
+value the literal hands on. Nothing reads unrelated.
+
+-- go.mod --
+module example.com/lost
+
+go 1.27.0
+-- lost.go --
+package lost
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type row struct{ n int }
+
+type unrelated struct{ u int }
+
+type either interface{ chan row | <-chan row }
+
+func drain[C either](rows C) func() any {
+	return func() any {
+		var v any
+		for v = range rows {
+			break
+		}
+		return v
+	}
+}
+
+// Serve encodes what drain's literal hands on.
+func Serve() {
+	rows := make(chan row, 1)
+	rows <- row{n: 1}
+	_ = json.NewEncoder(os.Stdout).Encode(drain(rows)())
+}
+
+// Spare holds a value nothing reads.
+var Spare = unrelated{u: 1}

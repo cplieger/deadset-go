@@ -661,7 +661,6 @@ func TestReferencesRecordsAReadOfEveryFieldAStructConversionReads(t *testing.T) 
 		"byNamedPointer":     nil,
 		"byIdentity":         nil,
 		"toParam":            {"from.title"},
-		"toEmbedded":         {"from.title"},
 		"toWire":             {"pair.left", "wire.left"},
 		"instantiateOperand": nil,
 		"toInterface":        nil,

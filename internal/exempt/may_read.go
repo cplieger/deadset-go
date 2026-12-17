@@ -28,10 +28,11 @@ const mayReadLimit = 1 << 16
 // holds them, because the store graph links neither to a caller, so the value may
 // reach any reader the caller hands it to. [mayReadSeeds.scan] decides which files it
 // reads. It answers nothing where the options disable the encoding-reflection class,
-// and every field where it cannot recover a selected value's type. It retains
-// nothing: the findings pass withholds a write-only finding about such a field after
-// every other decision. The walk is a conservative reach rule, not a model of either
-// reader ([mayReadWalk.walk]).
+// and every field where a DeepEqual operand's type, or the type a range gives a
+// selected value, is lost ([mayReadSeeds.operand], [mayReadSeeds.ranged]). It
+// retains nothing: the findings pass withholds a write-only finding about such a
+// field after every other decision. The walk is a conservative reach rule, not a
+// model of either reader ([mayReadWalk.walk]).
 func MayRead(in *Program, support map[load.PackageID]bool) []inventory.SymbolID {
 	if slices.Contains(in.Options.Disabled, vocab.EncodingReflection) {
 		return nil
@@ -41,12 +42,16 @@ func MayRead(in *Program, support map[load.PackageID]bool) []inventory.SymbolID 
 
 // mayReadWithin is [MayRead] under a limit of work.
 func mayReadWithin(in *Program, support map[load.PackageID]bool, limit int) []inventory.SymbolID {
-	s := &mayReadSeeds{in: in, seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
+	s := &mayReadSeeds{in: in, seeded: make(map[types.Type]bool), named: make(map[types.Object]bool), cores: make(map[types.Type]termsAnswer), carries: carrier{memo: make(map[types.Type]bool), limit: limit}}
 	if !s.scan(support) || s.unknown {
 		return everyField(in)
 	}
 	if len(s.ranges) > 0 {
-		s.boxedInside(in.programConversions, s.unlisted)
+		merged := mergeRanges(s.ranges)
+		if slices.ContainsFunc(s.lost, func(at token.Pos) bool { return inRanges(merged, at) }) {
+			return everyField(in)
+		}
+		s.boxedInside(merged, in.programConversions, s.unlisted)
 	}
 
 	w := &mayReadWalk{in: in, seen: make(map[types.Type]bool), found: make(map[inventory.SymbolID]bool), limit: limit}
@@ -75,8 +80,10 @@ type mayReadSeeds struct {
 	ranges   []posRange            // the function literals and the named-result values whose boxed values are seeds
 	named    map[types.Object]bool // the named results that hold interface values
 	unlisted []facts.Conversion    // the values handed on that facts.Conversions does not list
+	lost     []token.Pos           // where a range gives an interface-typed destination a value of a type it cannot tell
+	cores    map[types.Type]termsAnswer
 	carries  carrier
-	unknown  bool // a selected value's type is lost: the answer is every field
+	unknown  bool // a DeepEqual operand or a named result has a value of a type the pass cannot tell: the answer is every field
 }
 
 // scan visits every file the run counts once per group of [programGroups], the
@@ -117,7 +124,7 @@ func (s *mayReadSeeds) visit(n ast.Node) bool {
 	case *ast.CallExpr:
 		if s.deepEqual(n) {
 			for _, arg := range n.Args {
-				s.add(facts.CoreOf(s.boxedType(arg)))
+				s.operand(s.boxedType(arg))
 			}
 		}
 	case *ast.FuncLit:
@@ -136,6 +143,21 @@ func (s *mayReadSeeds) visit(n ast.Node) bool {
 		s.instantiated(n)
 	}
 	return true
+}
+
+// operand records the seed an operand of type t of a call that may reach DeepEqual
+// starts: t, or a type parameter's core type. Where the type parameter's constraint
+// lists type terms that give no single underlying type, the operand's type is lost
+// and the answer is every field; one that lists none, such as any, seeds nothing.
+func (s *mayReadSeeds) operand(t types.Type) {
+	param, isParam := types.Unalias(t).(*types.TypeParam)
+	if !isParam {
+		s.add(t)
+		return
+	}
+	answer := s.termsCore(param.Constraint())
+	s.add(answer.core)
+	s.unknown = s.unknown || (answer.terms && answer.core == nil)
 }
 
 // add records one seed, once, each component of a value of several results its own.
@@ -170,7 +192,7 @@ func (s *mayReadSeeds) deepEqual(call *ast.CallExpr) bool {
 	if !typed || tv.IsType() {
 		return false
 	}
-	if core := facts.CoreOf(tv.Type); core != nil && !types.Identical(core.Underlying(), deepEqualSignature) {
+	if core := s.coreOf(tv.Type); core != nil && !types.Identical(core.Underlying(), deepEqualSignature) {
 		return false
 	}
 	callees, dynamic := s.in.callees(s.info, call)
@@ -277,17 +299,17 @@ func (s *mayReadSeeds) slot(assign *ast.AssignStmt, i int) (types.Type, token.Po
 // ranged records, for a range clause assigning to a named result that holds
 // interface values, the type the clause yields that destination, through a type
 // parameter's core type, and the syntax of the ranged expression, whose boxed values
-// are seeds too. A value it yields a local of interface type is handed on there,
-// which [facts.Conversions] does not list over a type parameter. Over a type
-// parameter whose core type is lost, the type of what such a destination gets is
-// lost too.
+// are seeds too. A value it yields a destination of interface type is handed on
+// there, which [facts.Conversions] does not list over a type parameter. Where the
+// clause's type does not tell the type it yields a destination, such as over a type
+// parameter whose core type is lost or a function whose yield parameter is a type
+// parameter, that type is lost: for a named result at once, and for any other where
+// the range is selected.
 func (s *mayReadSeeds) ranged(r *ast.RangeStmt) {
 	if r.Tok != token.ASSIGN {
 		return
 	}
-	over := s.info.TypeOf(r.X)
-	core := facts.CoreOf(over)
-	key, value := facts.RangeTypes(core)
+	key, value := facts.RangeTypes(s.coreOf(s.info.TypeOf(r.X)))
 	result := false
 	for _, one := range [...]struct {
 		to      ast.Expr
@@ -297,39 +319,120 @@ func (s *mayReadSeeds) ranged(r *ast.RangeStmt) {
 			continue
 		}
 		dest := s.info.TypeOf(one.to) // nil for the blank identifier
+		lost := one.yielded == nil
 		switch {
 		case s.namedResult(one.to):
 			s.add(one.yielded)
+			s.unknown = s.unknown || lost
 			result = true
 		case dest != nil && types.IsInterface(dest):
 			s.unlisted = append(s.unlisted, facts.Conversion{From: one.yielded, Site: r.X.Pos()})
-		default:
-			continue
+			if lost {
+				s.lost = append(s.lost, r.X.Pos())
+			}
 		}
-		s.unknown = s.unknown || (over != nil && core == nil)
 	}
 	if result {
 		s.ranges = append(s.ranges, posRange{from: r.X.Pos(), to: r.X.End()})
 	}
 }
 
-// boxedInside records as a seed the concrete type of every value a site inside a
-// recorded range boxes or hands on, whatever the site: a value a literal returns,
-// holds in a local before it returns it, or puts in a container it returns, a value
-// boxed into a named result's value, an assertion's derived value, a type argument
-// and a sibling destination's value. A site that may hand on nothing still seeds, so
-// the pass withholds too much rather than too little.
-func (s *mayReadSeeds) boxedInside(sets ...[]facts.Conversion) {
-	merged := mergeRanges(s.ranges)
+// termsAnswer is what a constraint's type terms give ([mayReadSeeds.termsCore]).
+type termsAnswer struct {
+	core  types.Type
+	terms bool
+}
+
+// coreOf is the type a value of type t ranges and calls as: for a type parameter,
+// the one underlying type its constraint's type terms give, through the constraints
+// it embeds at any depth, nil where they give several or none; t itself for anything
+// else.
+func (s *mayReadSeeds) coreOf(t types.Type) types.Type {
+	param, isParam := types.Unalias(t).(*types.TypeParam)
+	if !isParam {
+		return t
+	}
+	return s.termsCore(param.Constraint()).core
+}
+
+// termsCore is the one underlying type the type terms of a constraint, or of one of
+// its terms, give, nil where they give several, and whether it lists a type term at
+// all: one that lists only methods, or comparable, lists none and counts for nothing
+// in the constraint that embeds it. It reads the terms as written and does not
+// compute the type set they meet in. Two terms give one underlying type only where
+// theirs are the same go/types value, as for `type B A`: types declared apart with
+// equal underlying types give several, so the core type is lost and the pass fails
+// closed, where a comparison of structure would take work without bound in the size
+// of the types. Each constraint is answered once, so constraints that embed the same
+// ones are not read again.
+func (s *mayReadSeeds) termsCore(t types.Type) termsAnswer {
+	u := t.Underlying()
+	if known, answered := s.cores[u]; answered {
+		return known
+	}
+	answer := termsAnswer{core: u, terms: true}
+	switch u := u.(type) {
+	case *types.Union:
+		answer.core = s.unionCore(u)
+	case *types.Interface:
+		answer = s.embeddedCore(u)
+	}
+	s.cores[u] = answer
+	return answer
+}
+
+// unionCore is the one underlying type of every term of a union, nil where they
+// give several or a term lists no type term.
+func (s *mayReadSeeds) unionCore(u *types.Union) types.Type {
+	var core types.Type
+	for term := range u.Terms() {
+		one := s.termsCore(term.Type())
+		if !one.terms || one.core == nil || (core != nil && core != one.core) {
+			return nil
+		}
+		core = one.core
+	}
+	return core
+}
+
+// embeddedCore is the one underlying type every constraint an interface embeds that
+// lists a type term agrees on, and whether one lists a type term.
+func (s *mayReadSeeds) embeddedCore(iface *types.Interface) termsAnswer {
+	var answer termsAnswer
+	for embedded := range iface.EmbeddedTypes() {
+		one := s.termsCore(embedded)
+		if !one.terms {
+			continue
+		}
+		if one.core == nil || (answer.terms && answer.core != one.core) {
+			return termsAnswer{terms: true}
+		}
+		answer = one
+	}
+	return answer
+}
+
+// boxedInside records as a seed the concrete type of every value a recorded site
+// inside a recorded range boxes or hands on, whatever the site: a value a literal
+// returns, holds in a local before it returns it, or puts in a container it returns,
+// a value boxed into a named result's value, an assertion's derived value, a type
+// argument and a recorded conversion of a sibling destination's value. A site that
+// may hand on nothing still seeds, so the pass withholds too much rather than too
+// little.
+func (s *mayReadSeeds) boxedInside(merged []posRange, sets ...[]facts.Conversion) {
 	for _, sites := range sets {
 		for i := range sites {
-			site := &sites[i]
-			after := sort.Search(len(merged), func(j int) bool { return merged[j].from > site.Site })
-			if after > 0 && site.Site < merged[after-1].to {
-				s.add(site.From)
+			if inRanges(merged, sites[i].Site) {
+				s.add(sites[i].From)
 			}
 		}
 	}
+}
+
+// inRanges reports whether a position falls inside one of the merged ranges.
+func inRanges(merged []posRange, at token.Pos) bool {
+	after := sort.Search(len(merged), func(j int) bool { return merged[j].from > at })
+	return after > 0 && at < merged[after-1].to
 }
 
 // mergeRanges orders ranges by start and joins the ones that overlap.

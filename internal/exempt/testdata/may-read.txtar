@@ -9,14 +9,17 @@ deferred literal, returned bare or assigned from a call of two results, assigned
 range clause, over a type parameter's slice too, whose constraint may embed the one
 that gives its core type, or declared again by a short declaration. viaImport reaches
 DeepEqual through an import name, viaValue through a function value that holds it,
-viaConstraint through a function value of a type parameter and viaEmbedded through one
-whose constraint embeds the one that gives its core type. constrained, a type argument
+viaConstraint through a function value of a type parameter, viaEmbedded through one
+whose constraint embeds the one that gives its core type, and viaNarrowed through one
+whose type terms give no single underlying type, which the call graph answers. constrained, a type argument
 inside a handler literal that is handed on nowhere, and siblingErr, the other slot of
 a named result's two-valued assignment that the function drops, are answered on
 purpose: every site inside a selected range seeds, so the pass withholds too much
 rather than too little. Unsent reaches no reader, testOnly only a test compares,
 Supported only a test-support package compares, and notDeep a function value of
-DeepEqual's signature that holds another function compares.
+DeepEqual's signature that holds another function compares. drainLocal ranges over
+a type parameter of no single underlying type into a local outside any selected
+range, which leaves the answer as it is.
 
 -- go.mod --
 module example.com/deep
@@ -236,6 +239,20 @@ func localRanged[S ~[]rangedLocal](rows S) func() any {
 	}
 }
 
+// drainLocal ranges over a type parameter of no single underlying type into a local
+// of type any that no selected range holds.
+type drained struct{ d int }
+
+type either interface{ chan drained | <-chan drained }
+
+func drainLocal[C either](rows C) int {
+	var v any
+	for v = range rows {
+		_ = v
+	}
+	return 0
+}
+
 // Serve encodes every result.
 func Serve() {
 	enc := json.NewEncoder(os.Stdout)
@@ -280,6 +297,9 @@ func Serve() {
 	_ = enc.Encode(rangedOver([]rangedGeneric{{Lap: 1}}))
 	_ = enc.Encode(rangedThrough([]rangedEmbedded{{Turn: 1}}))
 	_ = enc.Encode(localRanged([]rangedLocal{{Pace: 1}})())
+	closed := make(chan drained)
+	close(closed)
+	_ = drainLocal(closed)
 	u := Unsent{Spare: "s"}
 	_ = u
 }
@@ -323,6 +343,20 @@ type equalOf interface{ equalFunc }
 
 func equalThrough[F equalOf](eq F, a, b viaEmbedded) bool { return eq(a, b) }
 
+// viaNarrowed reaches reflect.DeepEqual through a function value of a type parameter
+// whose type terms give no single underlying type, though only function types meet
+// them all.
+type viaNarrowed struct{ m int }
+
+type equalOrInt interface{ ~func(any, any) bool | int }
+
+type equalNarrowed interface {
+	equalOrInt
+	~func(any, any) bool
+}
+
+func equalAmong[F equalNarrowed](eq F, a, b viaNarrowed) bool { return eq(a, b) }
+
 // coreOperand reaches reflect.DeepEqual in a value of a type parameter whose core
 // type is a slice of it.
 type coreOperand struct{ o int }
@@ -337,6 +371,7 @@ func ByValue() []bool {
 		other(notDeep{z: 1}, nil),
 		equalBy(reflect.DeepEqual, viaConstraint{k: 1}, viaConstraint{k: 2}),
 		equalThrough(reflect.DeepEqual, viaEmbedded{j: 1}, viaEmbedded{j: 2}),
+		equalAmong(reflect.DeepEqual, viaNarrowed{m: 1}, viaNarrowed{m: 2}),
 		noRows([]coreOperand{{o: 1}}),
 	}
 }

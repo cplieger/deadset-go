@@ -1,6 +1,7 @@
 package exempt
 
 import (
+	"fmt"
 	"go/token"
 	"go/types"
 	"slices"
@@ -97,6 +98,8 @@ func TestMayReadAnswersWhatAReaderTheGraphCannotSeeMayRead(t *testing.T) {
 		{how: "a local a range clause over a type parameter's slice assigns in a literal", typeName: "rangedLocal", want: qualify("example.com/deep", "rangedLocal", "Pace")},
 		{how: "a DeepEqual called through a type parameter of an embedded constraint", typeName: "viaEmbedded", want: qualify("example.com/deep", "viaEmbedded", "j")},
 		{how: "a DeepEqual operand of a type parameter's slice type", typeName: "coreOperand", want: qualify("example.com/deep", "coreOperand", "o")},
+		{how: "a DeepEqual called through a type parameter of no single underlying type", typeName: "viaNarrowed", want: qualify("example.com/deep", "viaNarrowed", "m")},
+		{how: "a range of no single underlying type into a local no selected range holds", typeName: "drained"},
 		{how: "a type argument inside a handler literal", typeName: "constrained", want: qualify("example.com/deep", "constrained", "q")},
 		{how: "the other slot of a named result's two-valued assignment", typeName: "siblingErr", want: qualify("example.com/deep", "siblingErr", "why")},
 		{how: "nothing", typeName: "Unsent"},
@@ -149,14 +152,16 @@ func TestMayReadAnswersEveryFieldPastItsLimit(t *testing.T) {
 	}
 }
 
-// Where a range clause gives a named result a value of a type the pass cannot tell,
-// over a type parameter of no single underlying type, it answers every field of the
-// program, one nothing may read included.
+// Where a range clause over a type parameter of no single underlying type gives a
+// named result, or a local inside a selected range, a value of a type the pass
+// cannot tell, it answers every field of the program, one nothing may read included.
 func TestMayReadAnswersEveryFieldWhereAValueTypeIsLost(t *testing.T) {
 	t.Parallel()
-	got, fields := mayReadRefs(t, "may-read-lost.txtar", mayReadLimit)
-	if spare := qualify("example.com/lost", "unrelated", "u")[0]; !slices.Equal(got, fields) || !slices.Contains(got, spare) {
-		t.Errorf("mayRead(may-read-lost.txtar) answered\n%v\nwant every field\n%v", got, fields)
+	for _, archive := range []string{"may-read-lost.txtar", "may-read-lost-local.txtar", "may-read-lost-operand.txtar", "may-read-lost-yield.txtar"} {
+		got, fields := mayReadRefs(t, archive, mayReadLimit)
+		if spare := qualify("example.com/lost", "unrelated", "u")[0]; !slices.Equal(got, fields) || !slices.Contains(got, spare) {
+			t.Errorf("mayRead(%s) answered\n%v\nwant every field\n%v", archive, got, fields)
+		}
 	}
 }
 
@@ -190,6 +195,72 @@ func TestMayReadAnswersNothingWhereItsClassIsDisabled(t *testing.T) {
 	in := inputOf(t, "may-read.txtar", Options{Disabled: []vocab.Exemption{vocab.EncodingReflection}})
 	if got := MayRead(in, nil); len(got) != 0 {
 		t.Errorf("MayRead(may-read.txtar) with encoding-reflection disabled = %d fields, want none", len(got))
+	}
+}
+
+// A constraint reached again through the constraints that embed it is read once:
+// over a chain where each constraint embeds the two before it, the core type is
+// answered after one reading of each constraint, its union and its term.
+func TestCoreOfReadsEachConstraintOnce(t *testing.T) {
+	t.Parallel()
+	pkg := types.NewPackage("example.com/chain", "chain")
+	rows := types.NewSlice(types.Typ[types.Int])
+	first := types.NewInterfaceType(nil, []types.Type{types.NewUnion([]*types.Term{types.NewTerm(true, rows)})})
+	first.Complete()
+	chain := []types.Type{first}
+	for i := 1; i <= 64; i++ {
+		embeds := []types.Type{chain[i-1]}
+		if i > 1 {
+			embeds = append(embeds, chain[i-2])
+		}
+		iface := types.NewInterfaceType(nil, embeds)
+		iface.Complete()
+		chain = append(chain, types.NewNamed(types.NewTypeName(token.NoPos, pkg, fmt.Sprint("c", i), nil), iface, nil))
+	}
+	param := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "S", nil), chain[len(chain)-1])
+	s := &mayReadSeeds{cores: make(map[types.Type]termsAnswer)}
+	if got := s.coreOf(param); got == nil || !types.Identical(got, rows) || len(s.cores) != len(chain)+2 {
+		t.Errorf("coreOf(S) over %d chained constraints = %v after %d readings, want %v after %d", len(chain), got, len(s.cores), rows, len(chain)+2)
+	}
+}
+
+// Two terms of defined types whose underlying types are equal but not the same type
+// give no core type, however large the types are, in a union and across embedded
+// constraints: a comparison of structure over two chains that each double at every
+// level would not end.
+func TestCoreOfGivesNoneForEqualTermsWithoutComparingThem(t *testing.T) {
+	t.Parallel()
+	pkg := types.NewPackage("example.com/twins", "twins")
+	chain := func() types.Type {
+		f := types.NewSignatureType(nil, nil, nil, nil, nil, false)
+		for range 64 {
+			f = types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewParam(token.NoPos, pkg, "a", f), types.NewParam(token.NoPos, pkg, "b", f)), nil, false)
+		}
+		return f
+	}
+	a := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "A", nil), chain(), nil)
+	b := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "B", nil), chain(), nil)
+	constraint := func(embedded ...types.Type) *types.Interface {
+		iface := types.NewInterfaceType(nil, embedded)
+		iface.Complete()
+		return iface
+	}
+	union := func(terms ...types.Type) *types.Union {
+		list := make([]*types.Term, 0, len(terms))
+		for _, term := range terms {
+			list = append(list, types.NewTerm(false, term))
+		}
+		return types.NewUnion(list)
+	}
+	for name, iface := range map[string]*types.Interface{
+		"union":    constraint(union(a, b)),
+		"embedded": constraint(constraint(union(a)), constraint(union(b))),
+	} {
+		param := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "F", nil), iface)
+		s := &mayReadSeeds{cores: make(map[types.Type]termsAnswer)}
+		if got := s.coreOf(param); got != nil {
+			t.Errorf("coreOf(F) under the %s constraint = a %T, want none: A and B are two types", name, got)
+		}
 	}
 }
 

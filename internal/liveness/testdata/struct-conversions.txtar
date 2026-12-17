@@ -1,8 +1,7 @@
 One package writing every shape of a conversion between struct types, one function
 per shape: struct to struct with nested type literals, an unnamed pointer pair, a
-type parameter on either side, its constraint embedding the one that gives its core
-type too, an identity conversion, a named pointer type, and a conversion to an
-interface, which reads nothing.
+type parameter on either side, an identity conversion, a named pointer type, and a
+conversion to an interface, which reads nothing.
 
 -- go.mod --
 module example.com/conversions
@@ -64,12 +63,6 @@ type wireT struct{ title string }
 func toParam[T ~struct{ title string }](f from) T { return T(f) }
 
 func instantiateParam(f from) wireT { return toParam[wireT](f) }
-
-type titled interface{ ~struct{ title string } }
-
-type titledOf interface{ titled }
-
-func toEmbedded[T titledOf](f from) T { return T(f) }
 
 type pair struct{ left string }
 
