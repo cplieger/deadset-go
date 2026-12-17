@@ -396,7 +396,7 @@ func (s *conversionScan) rangeStmt(r *ast.RangeStmt) {
 	if r.Tok != token.ASSIGN {
 		return
 	}
-	key, value := s.rangeTypes(r.X)
+	key, value := RangeTypes(s.typeOf(r.X))
 	if r.Key != nil {
 		s.keep(s.typeOf(r.Key), key, r.X.Pos())
 	}
@@ -405,15 +405,15 @@ func (s *conversionScan) rangeStmt(r *ast.RangeStmt) {
 	}
 }
 
-// rangeTypes returns the two types a range clause over x yields. A clause over
-// an integer or a channel yields one value, so the second is nil.
-func (s *conversionScan) rangeTypes(x ast.Expr) (key, value types.Type) {
-	switch u := gotypes.Underlying(s.typeOf(x)).(type) {
+// RangeTypes returns the two types a range clause over a value of type t yields.
+// A clause over an integer or a channel yields one value, so the second is nil.
+func RangeTypes(t types.Type) (key, value types.Type) {
+	switch u := gotypes.Underlying(t).(type) {
 	case *types.Basic:
 		if u.Info()&types.IsString != 0 {
 			return types.Typ[types.Int], types.Typ[types.Rune]
 		}
-		return s.typeOf(x), nil
+		return t, nil
 	case *types.Slice:
 		return types.Typ[types.Int], u.Elem()
 	case *types.Array:

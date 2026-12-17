@@ -1,0 +1,34 @@
+A package that ranges over a function whose yield parameter is a type parameter
+into a named result of type any, so the pass cannot tell the type of the value the
+result gets. Nothing reads unrelated.
+
+-- go.mod --
+module example.com/lost
+
+go 1.27.0
+-- lost.go --
+package lost
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type row struct{ n int }
+
+type unrelated struct{ u int }
+
+func first[Y ~func(row) bool](seq func(Y)) (out any) {
+	for out = range seq {
+		break
+	}
+	return out
+}
+
+// Serve encodes the first row a sequence gives.
+func Serve() {
+	_ = json.NewEncoder(os.Stdout).Encode(first(func(yield func(row) bool) { yield(row{n: 1}) }))
+}
+
+// Spare holds a value nothing reads.
+var Spare = unrelated{u: 1}

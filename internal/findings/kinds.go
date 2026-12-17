@@ -313,6 +313,12 @@ type Input struct {
 	// possible and nothing retains ([pass.capFilled]).
 	Filled map[inventory.SymbolID]bool
 
+	// MayRead is every field a reader the analysis cannot see may read: a deep
+	// comparer, or the reader of a value an unfollowed result hands on. A
+	// write-only finding about one is withheld after every other decision
+	// ([pass.withholdMayRead]).
+	MayRead map[inventory.SymbolID]bool
+
 	// Arriving is every enumerated member whose type's values may arise other
 	// than by a member's name, a decoder's or outside code's among them, which the
 	// finding about an unused member says.
@@ -408,7 +414,8 @@ var Emitters = map[vocab.Code]Emitter{
 }
 
 // Result is what one findings pass produced: the findings in the canonical order,
-// the findings the configured minimum confidence alone withheld, the evaluation of
+// the findings the configured minimum confidence withheld and those the may-read
+// projection withheld at possible ([pass.withholdMayRead]), the evaluation of
 // every declared edge side this analyzer enumerated, the stale suppressions and the
 // two suppression counts, which the ledger ([pass.decide]) answers.
 type Result struct {
@@ -416,12 +423,26 @@ type Result struct {
 	// listing names them, where the run lists components in full, and nil otherwise.
 	Members map[string][]report.Positioned
 
-	Findings    []Finding
-	Withheld    []Finding
+	Findings []Finding
+	Withheld []Finding
+
+	// MayRead is every finding the may-read projection moved to Withheld, at the
+	// class possible, once per symbol and code however many edge evaluations held
+	// it pending. The report's vocabulary has no reason for it, so a caller names
+	// it by its own.
+	MayRead []Finding
+
 	Evaluations []evaluation
 	Stale       []report.StaleSuppression
-	InEffect    int
-	Reasons     int
+
+	// LastReported is the highest component number [ComponentID] minted that a
+	// finding of Findings or an evaluation's pending finding carried before the
+	// may-read projection, from which a later pass mints its own: the projection
+	// only withholds, so the numbers it leaves are the ones the run gives without it.
+	LastReported int
+
+	InEffect int
+	Reasons  int
 }
 
 // words is the reader's word for each kind of declaration, which a message spells
@@ -464,8 +485,9 @@ var vocabularyKinds = vocab.Kinds
 // the finished findings of the run, the edge evaluations and the suppression
 // ledger's answer. A draft the Contract cannot carry fails the pass: it is an
 // emitter's defect. The order is fixed: complete, skip, the component cap
-// ([pass.cohere]), the dials ([pass.dial]), the ledger ([pass.decide]), then the edge
-// evaluations.
+// ([pass.cohere]), the dials ([pass.dial]), the ledger ([pass.decide]), the edge
+// evaluations, the component numbering ([pass.mint]), then the may-read projection
+// ([pass.withholdMayRead]), which only withholds.
 func Compute(in *Input, emitters map[vocab.Code]Emitter) (Result, error) {
 	if in == nil || in.Config == nil {
 		return Result{}, fmt.Errorf("%w: no resolved configuration", errInput)
@@ -502,6 +524,10 @@ func (in *pass) compute(emitters map[vocab.Code]Emitter) (Result, error) {
 	result.Withheld, _ = in.evaluate(result.Withheld)
 	result.InEffect, result.Reasons = core.Counts(in.Marks, ledger)
 	in.mint(&result)
+	// Last, so withholding only removes findings: every decision above, the edge
+	// evaluation and the component numbering included, is the one it would be
+	// without it.
+	in.withholdMayRead(&result)
 	return result, nil
 }
 

@@ -33,6 +33,10 @@ type Prepared struct {
 	// than by a member's name ([exempt.Computed.Arriving]).
 	arriving map[inventory.SymbolID]bool
 
+	// mayRead is every field a reader the reference graph does not see may read
+	// under some configuration ([exempt.MayRead]).
+	mayRead map[inventory.SymbolID]bool
+
 	// Edges is the target's declared cross-language edges, which the
 	// generated-file class and the findings pass read and a verb that stops at
 	// the load stage never reads.
@@ -75,6 +79,7 @@ func (l *Loaded) Prepare(ctx context.Context, production bool) (*Prepared, error
 		},
 		filled:   make(map[inventory.SymbolID]bool),
 		arriving: make(map[inventory.SymbolID]bool),
+		mayRead:  make(map[inventory.SymbolID]bool),
 	}
 	options := exemptOptions(&l.req.Config)
 	options.EdgeSides = make(map[string]bool)
@@ -107,6 +112,9 @@ func (l *Loaded) Prepare(ctx context.Context, production bool) (*Prepared, error
 			return nil, err
 		}
 		p.add(&computed)
+		for _, id := range exempt.MayRead(program, l.Merged.Tests.Support) {
+			p.mayRead[id] = true
+		}
 	}
 	p.Exemptions = l.Merged.Uncalled.Withdrawn(p.Exemptions)
 	p.testEvidence = l.Merged.Uncalled.Withdrawn(p.testEvidence)

@@ -1,0 +1,422 @@
+A package whose fields only a deep reader or an encoder at the far end of an
+unfollowed result reads: values handed to reflect.DeepEqual, through an alias, as the
+results of one call or as a value of a type parameter whose core type is a slice of
+them, values boxed inside function literals that return an interface (a map of
+handlers, a literal bound to a variable, a value held in a local first, a value an
+assertion derives, a value a generic helper boxes, a value a range clause over a type
+parameter's slice gives a local), and values given to a named result, assigned in a
+deferred literal, returned bare or assigned from a call of two results, assigned by a
+range clause, over a type parameter's slice too, whose constraint may embed the one
+that gives its core type, or declared again by a short declaration. viaImport reaches
+DeepEqual through an import name, viaValue through a function value that holds it,
+viaConstraint through a function value of a type parameter, viaEmbedded through one
+whose constraint embeds the one that gives its core type, and viaNarrowed through one
+whose type terms give no single underlying type, which the call graph answers. constrained, a type argument
+inside a handler literal that is handed on nowhere, and siblingErr, the other slot of
+a named result's two-valued assignment that the function drops, are answered on
+purpose: every site inside a selected range seeds, so the pass withholds too much
+rather than too little. Unsent reaches no reader, testOnly only a test compares,
+Supported only a test-support package compares, and notDeep a function value of
+DeepEqual's signature that holds another function compares. drainLocal ranges over
+a type parameter of no single underlying type into a local outside any selected
+range, which leaves the answer as it is.
+
+-- go.mod --
+module example.com/deep
+
+go 1.27.0
+-- deep.go --
+package deep
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+)
+
+// pair reaches reflect.DeepEqual as itself and nested.
+type pair struct {
+	a []int
+	b inner
+}
+
+type inner struct{ c string }
+
+// viaAlias reaches reflect.DeepEqual only through an alias.
+type viaAlias struct{ d int }
+
+type alias = viaAlias
+
+// left and right reach reflect.DeepEqual only as the two results of one call.
+type left struct{ l int }
+
+type right struct{ r int }
+
+func both() (left, right) { return left{l: 1}, right{r: 2} }
+
+// boxedPair reaches reflect.DeepEqual through an explicit conversion to any, with
+// two equally spelled anonymous struct types.
+type boxedPair struct {
+	x struct{ v int }
+	y struct{ v int }
+}
+
+// self is a recursive type a deep reader walks once.
+type self struct {
+	next *self
+	seen map[string]self
+}
+
+func load(n int) pair { return pair{a: []int{n}, b: inner{c: "x"}} }
+
+// Equal compares what load and a literal build.
+func Equal() bool {
+	var a alias = viaAlias{d: 1}
+	b := boxedPair{}
+	b.x.v, b.y.v = 1, 2
+	s := self{}
+	s.next = &s
+	s.seen = map[string]self{}
+	return reflect.DeepEqual(load(1), load(2)) && reflect.DeepEqual(a, nil) && reflect.DeepEqual(both()) &&
+		reflect.DeepEqual(any(b), nil) && reflect.DeepEqual(s, s)
+}
+
+// answer reaches the encoder through a handler's any result.
+type answer struct {
+	ID string `json:"id"`
+}
+
+func reply(id string) (answer, error) { return answer{ID: id}, nil }
+
+var routes = map[string]func(string) (any, error){
+	"get": func(id string) (any, error) { return reply(id) },
+}
+
+// bound reaches the encoder through a literal a variable holds.
+type bound struct{ Name string }
+
+// held reaches the encoder through a local the literal boxes first.
+type held struct{ Size int }
+
+// late reaches the encoder through a named result a deferred literal assigns.
+type late struct{ Note string }
+
+// bare reaches the encoder through a named result a bare return returns.
+type bare struct{ Kind string }
+
+// listed reaches the encoder in a slice of any a literal returns.
+type listed struct{ Row int }
+
+// pairResult reaches the encoder through a named result a call of two results
+// assigns.
+type pairResult struct{ Code int }
+
+func two() (pairResult, error) { return pairResult{Code: 1}, nil }
+
+func pairedResult() (out any, err error) {
+	out, err = two()
+	return
+}
+
+// testOnly is compared only by a test.
+type testOnly struct{ hidden int }
+
+// Unsent is boxed nowhere and compared by nothing.
+type Unsent struct{ Spare string }
+
+func lateResult() (out any) {
+	defer func() { out = late{Note: "n"} }()
+	return nil
+}
+
+func bareResult() (out any, err error) {
+	out = bare{Kind: "k"}
+	return
+}
+
+// ranged reaches the encoder through a named result a range clause assigns.
+type ranged struct{ Step int }
+
+func rangedResult(rows []ranged) (out any) {
+	for _, out = range rows {
+		break
+	}
+	return
+}
+
+// redeclaredLocal reaches the encoder through a local of type any a short
+// declaration inside a handler literal assigns again.
+type redeclaredLocal struct{ Count int }
+
+func counted() (redeclaredLocal, int) { return redeclaredLocal{Count: 1}, 1 }
+
+// constrained is a type argument inside a handler literal that hands it on nowhere,
+// answered on purpose.
+type constrained struct{ q int }
+
+func (c constrained) Name() string { return string(rune(c.q)) }
+
+func check[T interface{ Name() string }]() {}
+
+// tupled reaches the encoder through a named result; siblingErr is the other slot
+// of the same assignment, which the function drops, answered on purpose.
+type tupled struct{ T int }
+
+type siblingErr struct{ why string }
+
+func (e *siblingErr) Error() string { return e.why }
+
+func withSibling() (tupled, *siblingErr) { return tupled{T: 1}, &siblingErr{why: "w"} }
+
+func siblingResult() (out any, err error) {
+	var scratch error
+	out, scratch = withSibling()
+	_ = scratch
+	return
+}
+
+// Marker is what an asserted or boxed payload provides.
+type Marker interface{ Mark() }
+
+// asserted reaches the encoder through an assertion a handler literal returns,
+// boxed into the asserted value outside the literal.
+type asserted struct{ Tag string }
+
+func (asserted) Mark() {}
+
+var source any = asserted{Tag: "t"}
+
+// generic reaches the encoder through a generic helper a handler literal calls,
+// which boxes its type argument's value; plain does so through a helper whose
+// constraint requires no method.
+type generic struct{ G int }
+
+func (generic) Mark() {}
+
+func box[T Marker](v T) any { return v }
+
+type plain struct{ P int }
+
+func boxAny[T any](v T) any { return v }
+
+// rangedGeneric reaches the encoder through a named result a range clause over a
+// type parameter's slice assigns.
+type rangedGeneric struct{ Lap int }
+
+func rangedOver[S ~[]rangedGeneric](rows S) (out any) {
+	for _, out = range rows {
+		break
+	}
+	return
+}
+
+// rangedEmbedded reaches the encoder through a named result a range clause assigns
+// over a type parameter whose constraint embeds the one that gives its core type.
+type rangedEmbedded struct{ Turn int }
+
+type embeddedRows interface{ ~[]rangedEmbedded }
+
+type rowsOf interface{ embeddedRows }
+
+func rangedThrough[S rowsOf](rows S) (out any) {
+	for _, out = range rows {
+		break
+	}
+	return
+}
+
+// rangedLocal reaches the encoder through a local of type any a range clause over a
+// type parameter's slice assigns inside a handler literal.
+type rangedLocal struct{ Pace int }
+
+func localRanged[S ~[]rangedLocal](rows S) func() any {
+	return func() any {
+		var v any
+		for _, v = range rows {
+			break
+		}
+		return v
+	}
+}
+
+// drainLocal ranges over a type parameter of no single underlying type into a local
+// of type any that no selected range holds.
+type drained struct{ d int }
+
+type either interface{ chan drained | <-chan drained }
+
+func drainLocal[C either](rows C) int {
+	var v any
+	for v = range rows {
+		_ = v
+	}
+	return 0
+}
+
+// Serve encodes every result.
+func Serve() {
+	enc := json.NewEncoder(os.Stdout)
+	out, _ := routes["get"](os.Args[0])
+	_ = enc.Encode(out)
+	make1 := func() any { return bound{Name: "b"} }
+	_ = enc.Encode(make1())
+	make2 := func() (any, error) {
+		var v any = held{Size: 1}
+		return v, nil
+	}
+	v, _ := make2()
+	_ = enc.Encode(v)
+	_ = enc.Encode(lateResult())
+	r, _ := bareResult()
+	_ = enc.Encode(r)
+	rows := func() []any { return []any{listed{Row: 1}} }
+	_ = enc.Encode(rows())
+	p, _ := pairedResult()
+	_ = enc.Encode(p)
+	_ = enc.Encode(rangedResult([]ranged{{Step: 1}}))
+	make3 := func() any {
+		var out any
+		out, n := counted()
+		_ = n
+		return out
+	}
+	_ = enc.Encode(make3())
+	validate := func() error {
+		check[constrained]()
+		return nil
+	}
+	_ = validate()
+	s, _ := siblingResult()
+	_ = enc.Encode(s)
+	fromSource := func() any { return source.(Marker) }
+	_ = enc.Encode(fromSource())
+	boxed := func() any { return box[generic](generic{G: 1}) }
+	_ = enc.Encode(boxed())
+	boxedPlain := func() any { return boxAny(plain{P: 1}) }
+	_ = enc.Encode(boxedPlain())
+	_ = enc.Encode(rangedOver([]rangedGeneric{{Lap: 1}}))
+	_ = enc.Encode(rangedThrough([]rangedEmbedded{{Turn: 1}}))
+	_ = enc.Encode(localRanged([]rangedLocal{{Pace: 1}})())
+	closed := make(chan drained)
+	close(closed)
+	_ = drainLocal(closed)
+	u := Unsent{Spare: "s"}
+	_ = u
+}
+-- import.go --
+package deep
+
+import r "reflect"
+
+// viaImport reaches reflect.DeepEqual only through an import name.
+type viaImport struct{ e int }
+
+// Same compares a value with itself through the import name.
+func Same() bool { return r.DeepEqual(viaImport{e: 1}, viaImport{e: 1}) }
+-- value.go --
+package deep
+
+import "reflect"
+
+// viaValue reaches reflect.DeepEqual only through a function value that holds it.
+type viaValue struct{ w int }
+
+// notDeep reaches a function value of DeepEqual's signature that holds another
+// function.
+type notDeep struct{ z int }
+
+func bothNil(a, b any) bool { return a == nil && b == nil }
+
+// viaConstraint reaches reflect.DeepEqual through a function value of a type
+// parameter whose core type is DeepEqual's signature.
+type viaConstraint struct{ k int }
+
+func equalBy[F ~func(any, any) bool](eq F, a, b viaConstraint) bool { return eq(a, b) }
+
+// viaEmbedded reaches reflect.DeepEqual through a function value of a type parameter
+// whose constraint embeds the one that gives its core type.
+type viaEmbedded struct{ j int }
+
+type equalFunc interface{ ~func(any, any) bool }
+
+type equalOf interface{ equalFunc }
+
+func equalThrough[F equalOf](eq F, a, b viaEmbedded) bool { return eq(a, b) }
+
+// viaNarrowed reaches reflect.DeepEqual through a function value of a type parameter
+// whose type terms give no single underlying type, though only function types meet
+// them all.
+type viaNarrowed struct{ m int }
+
+type equalOrInt interface{ ~func(any, any) bool | int }
+
+type equalNarrowed interface {
+	equalOrInt
+	~func(any, any) bool
+}
+
+func equalAmong[F equalNarrowed](eq F, a, b viaNarrowed) bool { return eq(a, b) }
+
+// coreOperand reaches reflect.DeepEqual in a value of a type parameter whose core
+// type is a slice of it.
+type coreOperand struct{ o int }
+
+func noRows[S ~[]coreOperand](rows S) bool { return reflect.DeepEqual(rows, nil) }
+
+// ByValue makes every comparison through a function value or a type parameter.
+func ByValue() []bool {
+	eq, other := reflect.DeepEqual, bothNil
+	return []bool{
+		eq(viaValue{w: 1}, viaValue{w: 2}),
+		other(notDeep{z: 1}, nil),
+		equalBy(reflect.DeepEqual, viaConstraint{k: 1}, viaConstraint{k: 2}),
+		equalThrough(reflect.DeepEqual, viaEmbedded{j: 1}, viaEmbedded{j: 2}),
+		equalAmong(reflect.DeepEqual, viaNarrowed{m: 1}, viaNarrowed{m: 2}),
+		noRows([]coreOperand{{o: 1}}),
+	}
+}
+
+// Supported is compared only by a test-support package.
+type Supported struct{ Mark int }
+-- internal/testutil/compare.go --
+package testutil
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/deep"
+)
+
+// Same fails t unless a and b are equal.
+func Same(t *testing.T, a, b deep.Supported) {
+	if !reflect.DeepEqual(a, b) {
+		t.Fatal("unequal")
+	}
+}
+-- support_test.go --
+package deep_test
+
+import (
+	"testing"
+
+	"example.com/deep"
+	"example.com/deep/internal/testutil"
+)
+
+func TestSupported(t *testing.T) {
+	testutil.Same(t, deep.Supported{Mark: 1}, deep.Supported{Mark: 1})
+}
+-- deep_test.go --
+package deep
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestOnly(t *testing.T) {
+	if !reflect.DeepEqual(testOnly{hidden: 1}, testOnly{hidden: 1}) {
+		t.Fatal("unequal")
+	}
+}

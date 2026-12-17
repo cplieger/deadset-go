@@ -27,6 +27,7 @@ import (
 	"github.com/cplieger/deadset-go/v2/internal/load"
 	"github.com/cplieger/deadset-go/v2/internal/resolve"
 	"github.com/cplieger/deadset-spec/v8/vocab"
+	"golang.org/x/tools/go/packages"
 )
 
 // Detectors is every class this analyzer computes, mapped to its detection. A test
@@ -289,11 +290,12 @@ func NewProgram(l *Loaded) (*Program, error) {
 		return nil, fmt.Errorf("%w: no file set", inventory.ErrIncompleteLoad)
 	}
 	p := &Program{Loaded: *l, sources: l.Result.Sources()}
-	p.allConversions = facts.Conversions(p.Resolve.Positions(), p.Result.Packages)
+	groups := programGroups(p.Result)
+	p.allConversions = facts.Conversions(p.Resolve.Positions(), groups[0])
 	p.conversions = concrete(p.allConversions)
 	p.programConversions = slices.Clone(p.conversions)
-	for _, consumer := range p.Result.Referencing() {
-		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), consumer.Packages))...)
+	for _, pkgs := range groups[1:] {
+		p.programConversions = append(p.programConversions, concrete(facts.Conversions(p.Resolve.Positions(), pkgs))...)
 	}
 	p.published = publishedConversions(p)
 	p.functions = programFunctions(p)
@@ -301,6 +303,19 @@ func NewProgram(l *Loaded) (*Program, error) {
 	p.assert = newAssertable(p)
 	p.assertions = satisfactionAssertions(p)
 	return p, nil
+}
+
+// programGroups is the target's packages, then each loaded consumer's: every group
+// is read on its own, each file once under the variant that compiles it first
+// ([inventory.Sources]), so a file two groups load is read in each.
+func programGroups(r *load.Result) [][]*packages.Package {
+	consumers := r.Referencing()
+	groups := make([][]*packages.Package, 0, 1+len(consumers))
+	groups = append(groups, r.Packages)
+	for _, consumer := range consumers {
+		groups = append(groups, consumer.Packages)
+	}
+	return groups
 }
 
 // Detector is one class's detection over one loaded configuration. It returns

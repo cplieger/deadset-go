@@ -1,0 +1,29 @@
+A package that compares two values of a type parameter with reflect.DeepEqual,
+where the parameter's constraint lists two slice types declared apart with the
+same element, so the pass cannot tell the type of the operand. Nothing reads
+unrelated.
+
+-- go.mod --
+module example.com/lost
+
+go 1.27.0
+-- lost.go --
+package lost
+
+import "reflect"
+
+type row struct{ n int }
+
+type unrelated struct{ u int }
+
+type rowsA []row
+
+type rowsB []row
+
+func equal[T rowsA | rowsB](x, y T) bool { return reflect.DeepEqual(x, y) }
+
+// Same compares two lists of rows.
+func Same() bool { return equal(rowsA{{n: 1}}, rowsA{{n: 2}}) }
+
+// Spare holds a value nothing reads.
+var Spare = unrelated{u: 1}

@@ -1,0 +1,26 @@
+A package whose only deep reader compares a chain of three structs, and which has
+no function literal and no named result, so the walk from the seeds alone spends
+the work. Nothing compares unrelated.
+
+-- go.mod --
+module example.com/walk
+
+go 1.27.0
+-- walk.go --
+package walk
+
+import "reflect"
+
+type a struct{ next b }
+
+type b struct{ next c }
+
+type c struct{ end int }
+
+type unrelated struct{ u int }
+
+// Equal compares the head of the chain with itself.
+func Equal() bool { return reflect.DeepEqual(a{}, a{}) }
+
+// Spare holds a value nothing compares.
+var Spare = unrelated{u: 1}

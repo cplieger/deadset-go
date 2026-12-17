@@ -1,0 +1,37 @@
+A program that writes two fields of one struct and reads neither, and an edges
+document whose two edges both name the first field as the Go side they provide.
+
+-- go.mod --
+module example.com/mayread
+
+go 1.27.0
+-- main.go --
+package main
+
+import "os"
+
+type pair struct {
+	a int
+	b int
+}
+
+func main() {
+	p := pair{a: len(os.Args), b: 2}
+	_ = &p
+}
+-- deadset-edges.json --
+{
+  "description": "Two edges naming one Go field.",
+  "edges": {
+    "wire/first": {
+      "because": "generated",
+      "provides": "go://example.com/mayread#pair.a",
+      "used_by": "ts://@example/app/src/wire.ts#first"
+    },
+    "wire/second": {
+      "because": "generated",
+      "provides": "go://example.com/mayread#pair.a",
+      "used_by": "ts://@example/app/src/wire.ts#second"
+    }
+  }
+}
