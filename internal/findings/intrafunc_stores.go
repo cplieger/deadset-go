@@ -218,9 +218,10 @@ type flow struct {
 }
 
 // newFlow reads every block of one graph into the accesses its nodes make. The
-// graph places a range statement's key and value before the loop, read once; the
-// language stores them at the start of every iteration, so they are stores of the
-// range body's first block instead.
+// graph places a range statement's key and value before the loop, read once, and
+// the receive of every select case before the choice; the language stores the
+// first at the start of every iteration and the second where its case is chosen,
+// so they are stores of the first block of the loop's or the case's body instead.
 func newFlow(info *types.Info, graph *cfg.CFG, subjects map[types.Object]bool, results []types.Object) *flow {
 	f := &flow{
 		blocks:   graph.Blocks,
@@ -228,21 +229,29 @@ func newFlow(info *types.Info, graph *cfg.CFG, subjects map[types.Object]bool, r
 		liveIn:   make([]map[types.Object]bool, len(graph.Blocks)),
 		index:    make(map[*cfg.Block]int, len(graph.Blocks)),
 	}
-	iterated := make(map[ast.Node]bool)
+	placed := make(map[ast.Node]bool)
+	receives := make(map[ast.Node]*ast.AssignStmt)
 	for _, block := range graph.Blocks {
-		for _, target := range rangeTargets(block) {
-			iterated[target] = true
+		for _, target := range bodyTargets(block) {
+			placed[target] = true
+		}
+		if receive := receiveOf(block); receive != nil {
+			receives[receive] = receive
 		}
 	}
 	for at, block := range graph.Blocks {
 		f.index[block] = at
 		f.liveIn[at] = make(map[types.Object]bool)
 		reader := &accessReader{info: info, subjects: subjects, results: results}
-		for _, target := range rangeTargets(block) {
+		for _, target := range bodyTargets(block) {
 			reader.store(target)
 		}
 		for _, node := range block.Nodes {
-			if !iterated[node] {
+			switch {
+			case placed[node]:
+			case receives[node] != nil:
+				reader.reads(receives[node].Rhs[0])
+			default:
 				reader.node(node)
 			}
 		}
@@ -251,9 +260,13 @@ func newFlow(info *types.Info, graph *cfg.CFG, subjects map[types.Object]bool, r
 	return f
 }
 
-// rangeTargets is the key and the value one range statement stores, where one
-// block is the first block of that statement's body.
-func rangeTargets(block *cfg.Block) []ast.Expr {
+// bodyTargets is what one block stores before its own nodes run: the key and the
+// value of the range statement, or the targets of the receive of the select case,
+// whose body the block begins.
+func bodyTargets(block *cfg.Block) []ast.Expr {
+	if receive := receiveOf(block); receive != nil {
+		return receive.Lhs
+	}
 	loop, isRange := block.Stmt.(*ast.RangeStmt)
 	if !isRange || block.Kind != cfg.KindRangeBody {
 		return nil
@@ -265,6 +278,17 @@ func rangeTargets(block *cfg.Block) []ast.Expr {
 		}
 	}
 	return targets
+}
+
+// receiveOf is the assignment of a received value one select case makes, where one
+// block is the first block of that case's body, and nil otherwise.
+func receiveOf(block *cfg.Block) *ast.AssignStmt {
+	clause, isCase := block.Stmt.(*ast.CommClause)
+	if !isCase || block.Kind != cfg.KindSelectCaseBody {
+		return nil
+	}
+	receive, _ := clause.Comm.(*ast.AssignStmt)
+	return receive
 }
 
 // settleCaptures marks every store that a capture of its variable precedes on some
