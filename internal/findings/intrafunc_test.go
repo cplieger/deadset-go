@@ -691,6 +691,21 @@ func TestDeadStoreReportsStoresTheBodysOwnGraphDoesNotOrder(t *testing.T) {
 	}
 }
 
+func TestDeadStoreReadsAReceiveAsAStoreOfItsCaseAlone(t *testing.T) {
+	t.Parallel()
+
+	result := analysisOf(t, "intrafunc-store-select.txtar", asApplication, Consumers{}).findings(t, intraFunctionKinds)
+
+	want := []string{
+		"main.go:63:2 store got of go://example.com/app#everyCaseStores",
+		"main.go:76:7 store got of go://example.com/app#neverReadAgain",
+	}
+	if got := subjectsOf(result.Findings, vocab.DeadStore); !slices.Equal(got, want) {
+		t.Errorf("the pass over intrafunc-store-select.txtar reports %v under %s, want %v",
+			got, vocab.DeadStore, want)
+	}
+}
+
 func TestUnusedParameterReportsALiteralCalledWhereItIsWritten(t *testing.T) {
 	t.Parallel()
 

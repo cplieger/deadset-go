@@ -1,0 +1,92 @@
+Stores the cases of a select make: each runs only where its case is chosen, so a
+value written before the select is read after it through every other case.
+
+-- go.mod --
+module example.com/app
+
+go 1.27.1
+-- main.go --
+package main
+
+func emptyDefault(c chan string) string {
+	got := ""
+	select {
+	case got = <-c:
+	default:
+	}
+	return got
+}
+
+func filledDefault(c chan string) string {
+	got := ""
+	select {
+	case got = <-c:
+	default:
+		println("none")
+	}
+	return got
+}
+
+func secondCase(c, d chan string) string {
+	got, ok := "", false
+	select {
+	case got, ok = <-c:
+	case d <- "x":
+	}
+	println(ok)
+	return got
+}
+
+func looped(c chan int, done chan bool) int {
+	last := 0
+	for {
+		select {
+		case last = <-c:
+		case <-done:
+			return last
+		}
+	}
+}
+
+func chosenBy(cs []chan int) int {
+	n := 1
+	select {
+	case n = <-cs[n]:
+	default:
+		n = 2
+	}
+	return n
+}
+
+func intoElement(c chan int) []int {
+	xs, i := make([]int, 2), 1
+	select {
+	case xs[i] = <-c:
+	default:
+	}
+	return xs
+}
+
+func everyCaseStores(c chan string) string {
+	got := ""
+	select {
+	case got = <-c:
+	default:
+		got = "none"
+	}
+	return got
+}
+
+func neverReadAgain(c chan string) {
+	got := "x"
+	println(got)
+	select {
+	case got = <-c:
+	default:
+	}
+}
+
+func main() {
+	println(emptyDefault(nil), filledDefault(nil), secondCase(nil, nil), looped(nil, nil), chosenBy(nil), len(intoElement(nil)), everyCaseStores(nil))
+	neverReadAgain(nil)
+}
