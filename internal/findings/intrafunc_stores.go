@@ -230,13 +230,13 @@ func newFlow(info *types.Info, graph *cfg.CFG, subjects map[types.Object]bool, r
 		index:    make(map[*cfg.Block]int, len(graph.Blocks)),
 	}
 	placed := make(map[ast.Node]bool)
-	receives := make(map[ast.Node]bool)
+	receives := make(map[ast.Node]*ast.AssignStmt)
 	for _, block := range graph.Blocks {
 		for _, target := range bodyTargets(block) {
 			placed[target] = true
 		}
 		if receive := receiveOf(block); receive != nil {
-			receives[receive] = true
+			receives[receive] = receive
 		}
 	}
 	for at, block := range graph.Blocks {
@@ -249,8 +249,8 @@ func newFlow(info *types.Info, graph *cfg.CFG, subjects map[types.Object]bool, r
 		for _, node := range block.Nodes {
 			switch {
 			case placed[node]:
-			case receives[node]:
-				reader.reads(node.(*ast.AssignStmt).Rhs[0])
+			case receives[node] != nil:
+				reader.reads(receives[node].Rhs[0])
 			default:
 				reader.node(node)
 			}
