@@ -1,5 +1,8 @@
 # deadset-go
 
+> Superseded by [cplieger/deadset](https://github.com/cplieger/deadset), which reads Go itself and finds dead code in Go, TypeScript and JavaScript together.
+> **Archived 2027-01-02. This repository is read-only. The published Go module stays available.**
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/cplieger/deadset-go/v2.svg)](https://pkg.go.dev/github.com/cplieger/deadset-go/v2)
 [![Go version](https://img.shields.io/github/go-mod/go-version/cplieger/deadset-go)](https://github.com/cplieger/deadset-go/blob/main/go.mod)
 [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/deadset-go/badges/mutation.json)](https://github.com/cplieger/deadset-go/issues?q=label%3Agremlins-tracker)
